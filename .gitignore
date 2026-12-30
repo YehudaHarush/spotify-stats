@@ -1,0 +1,10 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Personal data must never be committed
+*.zip
+Streaming_History_*.json
+endsong_*.json
+/sample/
