@@ -44,6 +44,8 @@ This check e-mails you when the app reports a failure, and also when the app goe
 1. In the [Google Cloud console](https://console.cloud.google.com/projectcreate), create a project and link a billing account. A payment card is required even if you stay inside the free tier.
 2. Under [Budgets & alerts](https://console.cloud.google.com/billing/budgets), create a budget of 1 USD with e-mail alerts. A budget warns you, it does not stop spending.
 
+New Google accounts start with a 90-day free trial, during which nothing is charged. **Before it ends, upgrade to a paid billing account** in the console. Otherwise Google stops the app and later deletes it. After the upgrade you pay only for use above the free allowances. Your listening data is not affected, because it is in Neon.
+
 ### 5. Deploy
 
 Open [Cloud Shell](https://shell.cloud.google.com) and run this with your project ID:
@@ -104,7 +106,7 @@ Expected: zero to a few cents a month.
 | Neon | 1 GB storage, 100 CU-hours a month | About 90 MB for 234,000 plays, and roughly 15 CU-hours |
 | Healthchecks.io | 20 checks | 1 |
 
-Cloud Run's free outbound data covers North America only, so traffic to Israel is billed at a few cents per GB.
+Google lists outbound data to the Middle East at 0.15 USD per GB, and its pages differ on whether the first GB each month is free there. One person's use of this app is far below 1 GB.
 
 ## How it counts
 
