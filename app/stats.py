@@ -13,18 +13,19 @@ RANGES = {"4w": "4 weeks", "6m": "6 months", "1y": "Year", "all": "All time", "c
 
 _DETAILS = {
     "track": "SELECT t.track_id AS id, t.title AS name, a.name AS artist, a.artist_id, "
-             "pic.cover_url AS image_url, pic.track_uri AS uri "
+             "pic.cover_url AS image_url, pic.cover_large_url AS image_large_url, pic.track_uri AS uri "
              "FROM tracks t JOIN artists a USING (artist_id) "
              # Several releases may exist: show the one that was played most.
-             "LEFT JOIN LATERAL (SELECT al.cover_url, u.track_uri FROM track_uris u "
+             "LEFT JOIN LATERAL (SELECT al.cover_url, al.cover_large_url, u.track_uri FROM track_uris u "
              "  JOIN albums al USING (album_id) WHERE u.track_id = t.track_id "
              "  ORDER BY (SELECT count(*) FROM plays p WHERE p.track_uri = u.track_uri) DESC, "
              "  u.track_uri LIMIT 1) pic ON true WHERE t.track_id = ANY(%(ids)s)",
-    "artist": "SELECT a.artist_id AS id, a.name, NULL AS artist, a.artist_id, a.image_url, "
+    "artist": "SELECT a.artist_id AS id, a.name, NULL AS artist, a.artist_id, a.image_url, a.image_large_url, "
               "'spotify:artist:' || a.spotify_id AS uri "
               "FROM artists a WHERE a.artist_id = ANY(%(ids)s)",
     "album": "SELECT al.album_id AS id, al.name, a.name AS artist, a.artist_id, "
-             "al.cover_url AS image_url, 'spotify:album:' || al.spotify_id AS uri "
+             "al.cover_url AS image_url, al.cover_large_url AS image_large_url, "
+             "'spotify:album:' || al.spotify_id AS uri "
              "FROM albums al JOIN artists a USING (artist_id) WHERE al.album_id = ANY(%(ids)s)",
 }
 

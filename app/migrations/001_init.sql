@@ -5,7 +5,9 @@ CREATE TABLE artists (
     name        text NOT NULL,
     name_key    text NOT NULL UNIQUE,          -- normalised name, used for matching and search
     spotify_id  text,
-    image_url   text
+    image_url   text,
+    image_large_url text,
+    enriched_at timestamptz                    -- last time a picture was requested
 );
 
 CREATE TABLE albums (
@@ -15,6 +17,7 @@ CREATE TABLE albums (
     name_key    text NOT NULL,
     spotify_id  text,
     cover_url   text,
+    cover_large_url text,
     UNIQUE (artist_id, name_key)
 );
 
