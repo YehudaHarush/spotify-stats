@@ -95,7 +95,8 @@ On an iPhone, open the app address in Safari, tap **Share**, then **Add to Home 
 
 - **Every six months, reconnect Spotify** on the Status page. Spotify ends each login after 180 days, and refreshing it does not extend that. You get a reminder 14 and 3 days before.
 - **After an alert about a possible gap**, request a new history export and import it. That fills the gap.
-- **To release a new version**, run `git pull` and `./deploy/gcp.sh` again.
+- **To release a new version**, push to `main`. GitHub runs the tests and, if they all pass, releases the code to Cloud Run (`.github/workflows/release.yml`). This needs `./deploy/connect_github.sh` once, in Cloud Shell. In a fork, pass your own `REPO_ID` and change the project values in the workflow.
+- **To change settings, secrets or the hourly job**, run `git pull` and `./deploy/gcp.sh` in Cloud Shell.
 - **To add the alert URL later**, run `./deploy/gcp.sh` again. It asks for every value that is still missing.
 - **Always use the address that the script printed.** Cloud Run may show a second address for the same service, and logging in does not work there.
 
@@ -192,6 +193,6 @@ The tests wipe their database, so they refuse any database whose name does not e
 | `app/account.py` | Encrypted login and token refresh |
 | `app/stats.py` | All statistics, as SQL. The view `v_plays` is handy for your own queries |
 | `app/main.py`, `app/web.py`, `app/templates/`, `app/static/` | Pages and access control |
-| `deploy/gcp.sh` | Setup and releases |
+| `deploy/gcp.sh`, `deploy/connect_github.sh` | Setup, and the one-time link for releases from GitHub |
 
 The bundled [Rubik](https://github.com/googlefonts/rubik) font (OFL) and [fflate](https://github.com/101arrowz/fflate) (MIT) keep their own licences, in `app/static`.
