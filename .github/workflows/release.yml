@@ -1,0 +1,63 @@
+name: Test and release
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: app
+          POSTGRES_DB: stats_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U app -d stats_test" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write  # lets this job prove to Google that it runs on the main branch
+    env:
+      PROJECT_ID: project-1b30cbff-aedc-4ab0-843
+      APP_URL: https://tally-1063606919486.europe-west1.run.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/1063606919486/locations/global/workloadIdentityPools/github/providers/github-main
+          service_account: tally-deployer@project-1b30cbff-aedc-4ab0-843.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      # Settings and secrets stay as deploy/gcp.sh left them; only the code changes.
+      - run: gcloud run deploy tally --source=. --region=europe-west1 --project="$PROJECT_ID" --quiet
+      - name: Check that the app answers
+        run: curl --fail --silent --show-error --retry 3 --max-time 60 --output /dev/null "$APP_URL/login"
