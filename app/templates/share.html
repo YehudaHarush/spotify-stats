@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Share {{ item.name }} · Tally{% endblock %}
+{% block head %}<script src="/static/share.js" defer></script>{% endblock %}
+{% block main %}
+<h1 class="page">Share card</h1>
+<div class="sharing">
+  <canvas id="card" width="1080" height="1350" role="img" aria-label="Share card for {{ item.name }}: {{ plural(totals.streams, 'stream') }}"></canvas>
+  <div>
+    <p><a href="/{{ kind }}/{{ item.id }}">Back to <bdi>{{ item.name }}</bdi></a></p>
+    <p class="actions"><button class="btn" id="download" disabled>Download PNG</button>
+      <button class="btn quiet" id="share" hidden>Share</button></p>
+    <p class="note" id="share-note" role="status"></p>
+  </div>
+</div>
+<script type="application/json" id="card-data">{{ {
+  "kind": kind, "name": item.name, "artist": item.artist, "tile": item.id % 6,
+  "art": "/art/%s/%s" % (kind, item.id) if item.image_large_url else none,
+  "streams": totals.streams | number, "streamsLabel": "stream" if totals.streams == 1 else "streams",
+  "facts": [[totals.minutes | number, "minutes"], [totals.hours | number(1), "hours"], [totals.days | short_days, "days"]],
+  "first": totals.first_play | local_date, "last": totals.last_play | local_date
+} | tojson }}</script>
+{% endblock %}

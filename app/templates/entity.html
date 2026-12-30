@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name }} · Tally{% endblock %}
+{% block main %}
+<section class="entity">
+  {{ m.art(item, kind, "big") }}
+  <div>
+    <p class="over">{{ kind | capitalize }}</p>
+    <h1 dir="auto">{{ item.name }}</h1>
+    {% if item.artist %}<p class="by"><a href="/artist/{{ item.artist_id }}" dir="auto">{{ item.artist }}</a></p>{% endif %}
+    <p class="actions"><a class="btn" href="/share/{{ kind }}/{{ item.id }}">Make a share card</a>
+      {% if item.uri %}<a class="btn quiet" rel="noreferrer" href="https://open.spotify.com/{{ item.uri.split(':')[1] }}/{{ item.uri.split(':')[2] }}">Open Spotify</a>{% endif %}</p>
+  </div>
+</section>
+<dl class="facts">
+  <div class="lead"><dt>Times streamed</dt><dd>{{ totals.streams | number }}</dd></div>
+  <div><dt>Minutes</dt><dd>{{ totals.minutes | number }}</dd></div>
+  <div><dt>Hours</dt><dd>{{ totals.hours | number(1) }}</dd></div>
+  <div><dt>Days</dt><dd>{{ totals.days | short_days }}</dd></div>
+  <div class="when"><dt>First play</dt><dd>{{ totals.first_play | local_datetime }}</dd></div>
+  <div class="when"><dt>Last play</dt><dd>{{ totals.last_play | local_datetime }}</dd></div>
+</dl>
+{% if totals.estimated_plays %}<p class="note">Minutes for {{ plural(totals.estimated_plays, "recent play") }} are estimated from the song length, because Spotify reports the real listening time only in the history export.</p>{% endif %}
+{% if on_albums | length > 1 %}<p class="note">Counted together from {{ on_albums | length }} releases: {% for a in on_albums %}<a href="/album/{{ a.id }}"><bdi>{{ a.name }}</bdi></a>{{ ", " if not loop.last }}{% endfor %}.</p>
+{% elif on_albums %}<p class="note">From the album <a href="/album/{{ on_albums[0].id }}"><bdi>{{ on_albums[0].name }}</bdi></a>.</p>{% endif %}
+{% if tracks or albums %}<div class="two">
+  {% if tracks %}<section><h2>Songs</h2>{{ m.ledger(tracks, "track", "streams", show_artist=False) }}{% if more_tracks %}<p><a class="btn quiet" href="?songs=all">Show all songs</a></p>{% endif %}</section>{% endif %}
+  {% if albums %}<section><h2>Albums</h2>{{ m.ledger(albums, "album", "streams", show_artist=False) }}</section>{% endif %}
+</div>{% endif %}
+{{ m.month_figure(months, "Streams by month", "streams") }}
+{{ m.bar_chart(hours, "Streams by hour of day", "Hour", "streams", "hours") }}
+{% endblock %}

@@ -1,0 +1,37 @@
+{% import "_macros.html" as m %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#15111d">
+  <meta name="robots" content="noindex">
+  <title>{% block title %}Tally{% endblock %}</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+{% set items = [("home", "/", "Home", "M4 11 12 4l8 7v9h-5v-6H9v6H4z"),
+                ("top", "/top/tracks", "Top", "M5 20V10M12 20V4M19 20v-7"),
+                ("search", "/search", "Search", "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5"),
+                ("rhythm", "/rhythm", "Rhythm", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l4 2"),
+                ("status", "/status", "Status", "M3 12h4l3-8 4 16 3-8h4")] %}
+{% block chrome %}
+<header class="bar">
+  <a class="brand" href="/">{{ m.logo() }}Tally</a>
+  <nav class="tabs" aria-label="Main">
+    {% for key, href, label, path in items %}
+    <a href="{{ href }}" {% if nav == key %}aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg><span>{{ label }}</span></a>
+    {% endfor %}
+  </nav>
+</header>
+{% endblock %}
+<main>
+  {% for p in problems or [] %}<p class="banner bad" role="alert"><b>Needs attention</b> {{ p }} <a href="/status">Open Status</a></p>{% endfor %}
+  {% if flash %}<p class="banner {{ flash[0] }}" role="status">{{ flash[1] }}</p>{% endif %}
+  {% block main %}{% endblock %}
+</main>
+<footer class="foot">{% block foot %}Listening data from Spotify. Times are shown in Israel time.{% endblock %}</footer>
+</body>
+</html>

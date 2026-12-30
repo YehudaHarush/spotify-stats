@@ -21,7 +21,7 @@ def fake(conn):
 
 
 def sync(conn, fake, **kwargs):
-    return run_sync(conn, SETTINGS, fake.client, "cli", fake.http, **kwargs)
+    return run_sync(conn, SETTINGS, fake.client, "manual", fake.http, **kwargs)
 
 
 def sources(conn):

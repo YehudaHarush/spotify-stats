@@ -1,0 +1,99 @@
+{# dir="auto" lets each name choose its own direction, so Hebrew reads right-to-left (and is
+   shortened at its own end) while staying aligned with the rest of the English page. #}
+{% macro name(text, cls="") %}<span class="nm {{ cls }}" dir="auto" title="{{ text }}">{{ text }}</span>{% endmacro %}
+
+{% macro art(item, kind, cls="") -%}
+  {%- if item.image_url -%}
+    <img class="art {{ cls }}" src="{{ item.image_url }}" alt="" loading="lazy" decoding="async">
+  {%- else -%}
+    <span class="art tile tile-{{ item.id % 6 }} {{ cls }}" aria-hidden="true">{{ item.name[0] | upper }}</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro logo() %}<svg class="tally" viewBox="0 0 34 28" aria-hidden="true"><path class="s" d="M6 4v20M13 4v20M20 4v20M27 4v20"/><path class="x" d="M2 20 32 8"/></svg>{% endmacro %}
+
+{# A ranked list. The rule under each row doubles as a bar: its bright part is the row's share
+   of the first place. #}
+{% macro ledger(rows, kind, metric, best=None, ranked=True, show_artist=True) %}
+{% set field = "streams" if metric == "streams" else "ms" %}
+{% set peak = (best or rows[0])[field] or 1 %}
+<ol class="ledger{{ '' if ranked else ' plain' }}">
+  {% for r in rows %}
+  <li>
+    <a href="/{{ kind }}/{{ r.id }}">
+      {% if ranked %}<span class="rank">{{ r.rank }}</span>{% endif %}
+      {{ art(r, kind) }}
+      <span class="who">{{ name(r.name) }}{% if r.artist and show_artist %}{{ name(r.artist, "sub") }}{% endif %}</span>
+      <span class="amount">
+        {% if metric == "streams" %}<b>{{ r.streams | number }}</b><small>{{ r.minutes | number }} min</small>
+        {% else %}<b>{{ r.minutes | number }}</b><small>{{ plural(r.streams, "stream") }}</small>{% endif %}
+      </span>
+      <span class="rule"><i style="width:{{ (100 * r[field] / peak) | round(2) }}%"></i></span>
+    </a>
+  </li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro filters(f, path) %}
+<nav class="filters" aria-label="Filters">
+  <div class="seg" role="group" aria-label="Time range">
+    {% for key, label in f.ranges.items() if key != "custom" %}
+    <a href="{{ path }}{{ f.query(range=key) }}" {% if f.period.key == key %}aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    <button type="button" data-toggle="custom-range" aria-expanded="{{ 'true' if f.period.key == 'custom' or f.problem else 'false' }}"
+      {% if f.period.key == "custom" %}aria-current="true"{% endif %}>Custom</button>
+  </div>
+  <div class="seg" role="group" aria-label="Rank by">
+    <a href="{{ path }}{{ f.query(by='streams') }}" {% if f.metric == "streams" %}aria-current="true"{% endif %}>Streams</a>
+    <a href="{{ path }}{{ f.query(by='minutes') }}" {% if f.metric == "minutes" %}aria-current="true"{% endif %}>Minutes</a>
+  </div>
+  <form id="custom-range" class="custom" action="{{ path }}" {% if f.period.key != "custom" and not f.problem %}hidden{% endif %}>
+    <input type="hidden" name="range" value="custom"><input type="hidden" name="by" value="{{ f.metric }}">
+    <label>From <input type="date" name="from" required value="{{ f.period.date_from or '' }}"></label>
+    <label>To <input type="date" name="to" required value="{{ f.period.date_to or '' }}"></label>
+    <button class="btn small">Show</button>
+    {% if f.problem %}<p class="problem">{{ f.problem }}. Showing the last 4 weeks.</p>{% endif %}
+  </form>
+</nav>
+{% endmacro %}
+
+{% macro chart_table(rows, first, metric) %}
+<details class="as-table"><summary>Show as table</summary>
+  <table><thead><tr><th>{{ first }}</th><th class="r">{{ "Streams" if metric == "streams" else "Minutes" }}</th></tr></thead>
+  <tbody>{% for r in rows %}<tr><td>{{ r.label }}</td><td class="r">{{ r.value }}</td></tr>{% endfor %}</tbody></table>
+</details>
+{% endmacro %}
+
+{% macro bar_chart(chart, title, first, metric, cls="") %}
+<figure class="chart {{ cls }}">
+  <figcaption>{{ title }}</figcaption>
+  <div class="plot">
+    <span class="grid top"><em>{{ chart.top | number }}</em></span><span class="grid mid"></span>
+    <div class="bars">
+      {% for b in chart.bars %}
+      <span class="col" tabindex="0" role="img" aria-label="{{ b.label }}: {{ b.value }}" data-tip="{{ b.label }}|{{ b.value }}"><i style="height:{{ b.height }}%"></i></span>
+      {% endfor %}
+    </div>
+    <div class="ticks" aria-hidden="true">{% for b in chart.bars %}<span>{{ b.tick }}</span>{% endfor %}</div>
+  </div>
+  {{ chart_table(chart.bars, first, metric) }}
+</figure>
+{% endmacro %}
+
+{% macro month_figure(chart, title, metric) %}
+{% if chart and chart.grid %}
+<figure class="chart">
+  <figcaption>{{ title }}</figcaption>
+  <div class="heat">
+    <span></span>{% for m in "JFMAMJJASOND" %}<span class="mlabel" aria-hidden="true">{{ m }}</span>{% endfor %}
+    {% for row in chart.grid %}
+    <span class="ylabel">{{ row.year }}</span>
+    {% for c in row.cells %}{% if c %}<span class="cell l{{ c.level }}" tabindex="0" role="img" aria-label="{{ c.label }}: {{ c.value }}" data-tip="{{ c.label }}|{{ c.value }}"></span>{% else %}<span></span>{% endif %}{% endfor %}
+    {% endfor %}
+  </div>
+  <p class="scale" aria-hidden="true">Less {% for l in range(6) %}<span class="cell l{{ l }}"></span>{% endfor %} More</p>
+  {{ chart_table(chart.table, "Month", metric) }}
+</figure>
+{% elif chart %}{{ bar_chart(chart, title, "Month", metric) }}{% endif %}
+{% endmacro %}

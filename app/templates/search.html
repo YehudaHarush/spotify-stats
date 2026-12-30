@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Search · Tally{% endblock %}
+{% block main %}
+<h1 class="page">Search</h1>
+<form class="search" role="search">
+  <input type="search" name="q" value="{{ q }}" dir="auto" placeholder="Song, artist or album" aria-label="Song, artist or album" autocomplete="off" {% if not q %}autofocus{% endif %}>
+  <button class="btn">Search</button>
+</form>
+{% if found %}
+  {% for kind in ("artist", "track", "album") if found[kind] %}
+  <section><h2>{{ kind | capitalize }}s</h2>{{ m.ledger(found[kind], kind, "streams", ranked=False) }}</section>
+  {% else %}<p class="note">Nothing you have played matches “<bdi>{{ q }}</bdi>”.</p>
+  {% endfor %}
+{% endif %}
+{% endblock %}

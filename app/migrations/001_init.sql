@@ -63,7 +63,7 @@ CREATE INDEX ON import_ranges (covered_from, covered_to);
 
 CREATE TABLE sync_runs (
     sync_run_id  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    trigger      text NOT NULL CHECK (trigger IN ('schedule', 'manual', 'cli')),
+    trigger      text NOT NULL CHECK (trigger IN ('schedule', 'manual')),
     started_at   timestamptz NOT NULL DEFAULT now(),
     finished_at  timestamptz,
     status       text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'ok', 'failed')),

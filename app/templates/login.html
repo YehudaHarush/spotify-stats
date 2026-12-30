@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Log in · Tally{% endblock %}
+{% block chrome %}{% endblock %}
+{% block main %}
+<section class="door">
+  <p class="mark">{{ m.logo() }}</p>
+  <h1>Tally</h1>
+  <p>A private count of everything one person plays.</p>
+  <a class="btn" href="/auth/start">Log in with Spotify</a>
+  {% if dev %}<form method="post" action="/auth/dev"><button class="btn quiet">Enter without Spotify (local only)</button></form>{% endif %}
+</section>
+{% endblock %}
+{% block foot %}{% endblock %}

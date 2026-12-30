@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block main %}
+{% if not has_data %}
+<section class="empty">
+  <h1>Nothing counted yet</h1>
+  <p>Import your Spotify extended streaming history to fill in the past. New plays are added every hour after that.</p>
+  <a class="btn" href="/status">Import history</a>
+</section>
+{% else %}
+{{ m.filters(f, "/") }}
+<section class="hero">
+  <p class="over">{{ f.period.label }}</p>
+  {% if f.metric == "streams" %}<h1><b>{{ totals.streams | number }}</b> streams</h1>
+  {% else %}<h1><b>{{ totals.minutes | number }}</b> minutes</h1>{% endif %}
+  <p class="lede">{% if f.metric == "streams" %}{{ totals.minutes | number }} minutes{% else %}{{ plural(totals.streams, "stream") }}{% endif %},
+    or {{ totals.days | short_days }} days of music. {{ plural(totals.tracks, "song") }} from {{ plural(totals.artists, "artist") }}.</p>
+</section>
+{% if totals.plays %}
+<div class="three">
+  {% for plural_name, rows in tops.items() %}
+  <section>
+    <h2><a href="/top/{{ plural_name }}{{ f.query() }}">Top {{ plural_name }}</a></h2>
+    {% if rows %}{{ m.ledger(rows, plural_name[:-1], f.metric) }}{% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% else %}<p class="note">No plays in this period. Pick a longer one above.</p>{% endif %}
+{% endif %}
+{% endblock %}

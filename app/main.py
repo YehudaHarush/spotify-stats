@@ -1,0 +1,332 @@
+"""HTTP routes. Run with: uvicorn app.main:create_app --factory"""
+import hmac
+import logging
+import secrets
+from contextlib import asynccontextmanager
+from typing import Annotated, Callable
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import account, db, stats
+from .config import Settings, load_settings
+from .importer import BadImport, run_import
+from .spotify import SpotifyClient, SpotifyError
+from .sync import run_sync, status as sync_status
+from .web import HERE, flash, hour_chart, month_chart, plural, render
+
+log = logging.getLogger("app")
+
+PUBLIC = {"/login", "/auth/start", "/auth/callback", "/auth/dev", "/internal/sync"}
+SESSION_DAYS = 30
+IMAGE_HOSTS = (".scdn.co", ".spotifycdn.com")
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+KIND_OF = {"tracks": "track", "artists": "artist", "albums": "album"}
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' blob: data: https://*.scdn.co https://*.spotifycdn.com; "
+        "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
+        "frame-ancestors 'none'; form-action 'self'"),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+
+
+def verify_google_token(token: str, audience: str) -> dict:
+    """Check the signature, issuer, expiry and audience of a Google-signed OIDC token."""
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+    return id_token.verify_oauth2_token(token, google_requests.Request(), audience)
+
+
+def create_app(settings: Settings | None = None, client: SpotifyClient | None = None,
+               verify_token: Callable[[str, str], dict] = verify_google_token,
+               outside_http: httpx.Client | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    settings.validate()
+    client = client or SpotifyClient(settings)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    # httpx logs full URLs at INFO, and the alert URL is a secret.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.pool = db.make_pool(settings.database_url)
+        with app.state.pool.connection() as conn:
+            for name in db.migrate(conn):
+                log.info("Applied migration %s", name)
+        yield
+        app.state.pool.close()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+    def database():
+        return app.state.pool.connection()
+
+    def is_owner(user: str | None) -> bool:
+        if settings.dev_login and user == "dev":
+            return True
+        return bool(user and settings.allowed_spotify_user_id
+                    and hmac.compare_digest(user.encode(), settings.allowed_spotify_user_id.encode()))
+
+    # --- access control: every path needs the owner's session unless listed in PUBLIC --------
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        path = request.url.path
+        public = path in PUBLIC or path.startswith("/static/")
+        if (request.method not in ("GET", "HEAD") and path != "/internal/sync"
+                and request.headers.get("origin") != settings.base_url):
+            response = JSONResponse({"detail": "Cross-site request refused"}, 403)
+        elif not public and not is_owner(request.session.get("user")):
+            response = (RedirectResponse("/login", 303) if request.method == "GET"
+                        else JSONResponse({"detail": "Log in first"}, 401))
+        else:
+            response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers[name] = value
+        # Static files are revalidated, so a new release is picked up at once.
+        response.headers.setdefault(
+            "Cache-Control", "no-cache" if path.startswith("/static/") else "private, no-store")
+        return response
+
+    app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, https_only=settings.is_https,
+                       same_site="lax", max_age=SESSION_DAYS * 86400,
+                       session_cookie="__Host-tally" if settings.is_https else "tally")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, error: StarletteHTTPException):
+        text = "That page does not exist." if error.status_code == 404 else str(error.detail)
+        return render(request, "message.html", error.status_code, title="Nothing here"
+                      if error.status_code == 404 else "That did not work", text=text)
+
+    @app.exception_handler(RequestValidationError)
+    async def bad_request(request: Request, error: RequestValidationError):
+        return render(request, "message.html", 400, title="That did not work",
+                      text="The address or form has a value the app does not understand.")
+
+    # --- login ---------------------------------------------------------------------------
+
+    @app.get("/login")
+    def login(request: Request):
+        return render(request, "login.html", dev=settings.dev_login)
+
+    @app.get("/auth/start")
+    def auth_start(request: Request):
+        state = secrets.token_urlsafe(24)
+        request.session["oauth_state"] = state
+        return RedirectResponse(client.authorize_url(state), 303)
+
+    @app.get("/auth/callback")
+    def auth_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+        expected = request.session.pop("oauth_state", "")
+        if not expected or not hmac.compare_digest(expected.encode(), state.encode()):
+            raise HTTPException(400, "The login attempt has expired. Start again from the login page.")
+        if error or not code:
+            raise HTTPException(400, "Spotify did not complete the login.")
+        try:
+            tokens = client.exchange_code(code)
+            user_id = client.me(tokens["access_token"])
+        except SpotifyError as problem:
+            raise HTTPException(502, str(problem)) from None
+        if not is_owner(user_id):
+            # Shows people their own ID only. The owner needs it once, for the setup.
+            raise HTTPException(403, f"This app is private. The Spotify user ID {user_id} is not "
+                                     "the one set in ALLOWED_SPOTIFY_USER_ID.")
+        with database() as conn:
+            account.save_login(conn, settings, user_id, tokens["refresh_token"])
+        request.session.clear()
+        request.session["user"] = user_id
+        return RedirectResponse("/", 303)
+
+    @app.post("/auth/dev")
+    def dev_login(request: Request):
+        if not settings.dev_login:
+            raise HTTPException(404)
+        request.session["user"] = "dev"
+        return RedirectResponse("/", 303)
+
+    @app.post("/logout")
+    def logout(request: Request):
+        request.session.clear()
+        return RedirectResponse("/login", 303)
+
+    # --- pages ---------------------------------------------------------------------------
+
+    def read_filters(request: Request) -> dict:
+        """Time range and metric from the query string, plus what the filter bar needs."""
+        q = request.query_params
+        metric = q.get("by") if q.get("by") in stats.METRICS else "streams"
+        problem = None
+        try:
+            period = stats.make_period(q.get("range", "4w"), q.get("from", ""), q.get("to", ""))
+        except stats.BadPeriod as error:
+            period, problem = stats.make_period("4w"), str(error)
+        keep = {"range": period.key, "by": metric}
+        if period.key == "custom":
+            keep |= {"from": period.date_from.isoformat(), "to": period.date_to.isoformat()}
+        return {"period": period, "metric": metric, "problem": problem, "ranges": stats.RANGES,
+                "query": lambda **change: "?" + urlencode({**keep, **change})}
+
+    def page(request: Request, conn, template: str, **context):
+        return render(request, template, problems=sync_status(conn)["problems"], **context)
+
+    @app.get("/")
+    def home(request: Request):
+        f = read_filters(request)
+        with database() as conn:
+            return page(
+                request, conn, "home.html", nav="home", f=f,
+                totals=stats.totals(conn, f["period"]),
+                tops={plural_name: stats.top(conn, kind, f["metric"], f["period"], 5)
+                      for plural_name, kind in KIND_OF.items()},
+                has_data=conn.execute("SELECT EXISTS (SELECT 1 FROM plays) AS x").fetchone()["x"])
+
+    @app.get("/top/{plural_name}")
+    def top(request: Request, plural_name: str, page_number: int = 1):
+        if plural_name not in KIND_OF:
+            raise HTTPException(404)
+        f, size = read_filters(request), 50
+        page_number = min(max(page_number, 1), 10_000)
+        with database() as conn:
+            kind = KIND_OF[plural_name]
+            rows = stats.top(conn, kind, f["metric"], f["period"], size + 1, (page_number - 1) * size)
+            best = stats.top(conn, kind, f["metric"], f["period"], 1)
+            return page(request, conn, "top.html", nav="top", f=f, kind=kind, plural_name=plural_name,
+                        rows=rows[:size], best=best[0] if best else None,
+                        page_number=page_number, has_more=len(rows) > size)
+
+    @app.get("/rhythm")
+    def rhythm(request: Request):
+        f = read_filters(request)
+        with database() as conn:
+            return page(request, conn, "rhythm.html", nav="rhythm", f=f,
+                        hours=hour_chart(stats.by_hour(conn, f["period"]), f["metric"]),
+                        months=month_chart(stats.by_month(conn, f["period"]), f["metric"]))
+
+    @app.get("/search")
+    def search(request: Request, q: str = ""):
+        q = q.strip()[:200]
+        with database() as conn:
+            return page(request, conn, "search.html", nav="search", q=q,
+                        found=stats.search(conn, q) if q else None)
+
+    def load_entity(conn, kind: str, entity_id: int) -> dict:
+        found = stats.entity(conn, kind, entity_id) if kind in stats.KINDS else None
+        if not found:
+            raise HTTPException(404)
+        return found
+
+    @app.get("/{kind}/{entity_id:int}")
+    def entity(request: Request, kind: str, entity_id: int, songs: str = ""):
+        with database() as conn:
+            item = load_entity(conn, kind, entity_id)
+            me = (kind, entity_id)
+            metric, shown = "streams", 1000 if songs == "all" else 10
+            tracks = stats.top(conn, "track", metric, limit=shown + 1, within=me) if kind != "track" else []
+            return page(
+                request, conn, "entity.html", kind=kind, item=item,
+                totals=stats.totals(conn, stats.ALL_TIME, *me),
+                hours=hour_chart(stats.by_hour(conn, stats.ALL_TIME, *me), metric),
+                months=month_chart(stats.by_month(conn, stats.ALL_TIME, *me), metric),
+                tracks=tracks[:shown], more_tracks=len(tracks) > shown,
+                albums=stats.top(conn, "album", metric, limit=100, within=me) if kind == "artist" else [],
+                on_albums=stats.track_albums(conn, entity_id) if kind == "track" else [])
+
+    @app.get("/share/{kind}/{entity_id:int}")
+    def share(request: Request, kind: str, entity_id: int):
+        with database() as conn:
+            item = load_entity(conn, kind, entity_id)
+            return page(request, conn, "share.html", kind=kind, item=item,
+                        totals=stats.totals(conn, stats.ALL_TIME, kind, entity_id))
+
+    @app.get("/art/{kind}/{entity_id:int}")
+    def art(kind: str, entity_id: int):
+        """The cover, served from this origin so that the share card canvas may export it."""
+        with database() as conn:
+            url = load_entity(conn, kind, entity_id)["image_large_url"]
+        parts = urlsplit(url or "")
+        if parts.scheme != "https" or not (parts.hostname or "").endswith(IMAGE_HOSTS):
+            raise HTTPException(404)
+        try:
+            image = (outside_http or httpx).get(url, timeout=10)
+        except httpx.HTTPError:
+            raise HTTPException(502, "The cover could not be loaded.") from None
+        media_type = image.headers.get("content-type", "").split(";")[0]
+        if (image.status_code != 200 or media_type not in ("image/jpeg", "image/png", "image/webp")
+                or len(image.content) > MAX_IMAGE_BYTES):
+            raise HTTPException(502, "The cover could not be loaded.")
+        return Response(image.content, media_type=media_type,
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+    # --- status, import and sync -----------------------------------------------------------
+
+    @app.get("/status")
+    def status_page(request: Request):
+        with database() as conn:
+            state = sync_status(conn)
+            imports = conn.execute(
+                "SELECT i.*, r.covered_from, r.covered_to FROM imports i LEFT JOIN LATERAL "
+                "(SELECT min(covered_from) AS covered_from, max(covered_to) AS covered_to "
+                " FROM import_ranges WHERE import_id = i.import_id) r ON true "
+                "ORDER BY import_id DESC LIMIT 5").fetchall()
+        return render(request, "status.html", nav="status", state=state, imports=imports, problems=[])
+
+    @app.post("/import")
+    def import_history(request: Request, files: Annotated[list[UploadFile], File()]):
+        try:
+            with database() as conn:
+                result = run_import(conn, [(f.filename or "upload", f.file.read()) for f in files])
+        except BadImport as problem:
+            flash(request, str(problem), "bad")
+        else:
+            message = f"Imported {plural(result.rows_inserted, 'new play')}."
+            if result.rows_duplicate:
+                message += f" {plural(result.rows_duplicate, 'play')} already known."
+            if result.api_rows_replaced:
+                message += f" Replaced {plural(result.api_rows_replaced, 'estimated play')}."
+            flash(request, message)
+        return RedirectResponse("/status", 303)
+
+    @app.post("/sync")
+    def sync_now(request: Request):
+        with database() as conn:
+            result = run_sync(conn, settings, client, "manual", outside_http)
+        flash(request, f"Sync finished: {plural(result.new, 'new play')}." if result.ok else result.error,
+              "ok" if result.ok else "bad")
+        return RedirectResponse("/status", 303)
+
+    @app.post("/internal/sync")
+    def scheduled_sync(request: Request):
+        """Called by Cloud Scheduler with a Google-signed token of one specific service account."""
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if not settings.scheduler_service_account or scheme.lower() != "bearer":
+            return JSONResponse({"detail": "Forbidden"}, 403)
+        try:
+            claims = verify_token(token, settings.base_url)
+        except Exception as error:
+            log.warning("Scheduler token refused (%s)", type(error).__name__)
+            return JSONResponse({"detail": "Forbidden"}, 403)
+        if (claims.get("email") != settings.scheduler_service_account
+                or claims.get("email_verified") is not True):
+            return JSONResponse({"detail": "Forbidden"}, 403)
+        with database() as conn:
+            result = run_sync(conn, settings, client, "schedule", outside_http)
+        return JSONResponse({"ok": result.ok, "new": result.new, "possible_gap": bool(result.gap)},
+                            200 if result.ok else 500)
+
+    @app.post("/disconnect")
+    def disconnect(request: Request, delete_api_plays: Annotated[bool, Form()] = False):
+        with database() as conn:
+            account.disconnect(conn, delete_api_plays)
+        flash(request, "Spotify is disconnected and the saved login is deleted.")
+        return RedirectResponse("/status", 303)
+
+    return app

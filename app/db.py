@@ -9,6 +9,7 @@ MIGRATIONS = Path(__file__).parent / "migrations"
 
 
 def _configure(conn: psycopg.Connection) -> None:
+    conn.autocommit = True         # multi-statement writes use conn.transaction() explicitly
     conn.row_factory = dict_row
     conn.prepare_threshold = None  # stay compatible with transaction-mode poolers
 

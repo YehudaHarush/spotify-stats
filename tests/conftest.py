@@ -44,6 +44,4 @@ def conn(_schema):
     with db.connect(TEST_URL) as c:
         c.execute("TRUNCATE artists, albums, tracks, track_uris, imports, import_ranges, "
                   "sync_runs, plays, spotify_auth RESTART IDENTITY CASCADE")
-        c.commit()
-        c.autocommit = True
         yield c

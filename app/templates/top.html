@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Top {{ plural_name }} · Tally{% endblock %}
+{% block main %}
+<h1 class="page">Top {{ plural_name }}</h1>
+<nav class="kinds" aria-label="Kind">
+  {% for k in ("tracks", "artists", "albums") %}<a href="/top/{{ k }}{{ f.query() }}" {% if k == plural_name %}aria-current="page"{% endif %}>{{ k | capitalize }}</a>{% endfor %}
+</nav>
+{{ m.filters(f, "/top/" ~ plural_name) }}
+{% if rows %}
+{{ m.ledger(rows, kind, f.metric, best) }}
+<nav class="pager" aria-label="Pages">
+  {% if page_number > 1 %}<a class="btn quiet" href="/top/{{ plural_name }}{{ f.query(page_number=page_number - 1) }}">Previous 50</a>{% endif %}
+  {% if has_more %}<a class="btn quiet" href="/top/{{ plural_name }}{{ f.query(page_number=page_number + 1) }}">Next 50</a>{% endif %}
+</nav>
+{% else %}<p class="note">No plays in this period. Pick a longer one above.</p>{% endif %}
+{% endblock %}

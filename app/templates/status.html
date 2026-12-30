@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Status · Tally{% endblock %}
+{% block head %}<script src="/static/vendor/fflate-0.8.4.js" defer></script><script src="/static/import.js" defer></script>{% endblock %}
+{% block main %}
+<h1 class="page">Status</h1>
+{% set auth = state.auth %}{% set connected = auth and auth.status == "active" %}
+{% for p in state.problems %}<p class="banner bad" role="alert"><b>Needs attention</b> {{ p }}</p>{% endfor %}
+
+<section class="panel">
+  <h2>Hourly sync</h2>
+  <p class="big">{% if state.last_ok %}Last successful sync: {{ state.last_ok | local_datetime }}{% else %}No successful sync yet{% endif %}</p>
+  {% if connected %}<p class="note">Connected to Spotify. The login lasts until {{ auth.expires_at | local_date }}. Reconnecting restarts the six months.</p>
+  {% else %}<p class="note">Spotify is not connected, so new plays are not being added.</p>{% endif %}
+  <div class="actions">
+    {% if connected %}<form method="post" action="/sync"><button class="btn">Sync now</button></form>{% endif %}
+    <a class="btn {{ 'quiet' if connected }}" href="/auth/start">{{ "Reconnect Spotify" if auth else "Connect Spotify" }}</a>
+  </div>
+  {% if state.gaps %}<h3>Periods that may be missing plays</h3>
+  <ul>{% for g in state.gaps %}<li>{{ g.gap_from | local_datetime }} to {{ g.gap_to | local_datetime }}</li>{% endfor %}</ul>{% endif %}
+  {% if state.runs %}<details class="as-table"><summary>Last {{ plural(state.runs | length, "run") }}</summary>
+  <table><thead><tr><th>Started</th><th>Result</th><th class="r">New plays</th></tr></thead><tbody>
+    {% for r in state.runs %}<tr><td>{{ r.started_at | local_datetime }}</td>
+      <td>{% if r.status == "ok" %}{{ "Possible gap" if r.gap_from else "OK" }}{% elif r.status == "failed" %}Failed: {{ r.error }}{% else %}Running{% endif %}</td>
+      <td class="r">{{ r.rows_new if r.rows_new is not none else "–" }}</td></tr>{% endfor %}
+  </tbody></table></details>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Import history</h2>
+  <p>Choose the ZIP from Spotify's “Extended streaming history” package, or the JSON files inside it. Importing the same file again is safe.</p>
+  <form id="import" method="post" action="/import" enctype="multipart/form-data">
+    <input type="file" name="files" multiple required accept=".zip,.json,application/zip,application/json" aria-label="History files">
+    <button class="btn">Import</button>
+    <p class="note" id="import-note" role="status">Your browser removes IP addresses and other unneeded details before uploading.</p>
+  </form>
+  {% if imports %}<details class="as-table" open><summary>Recent imports</summary>
+  <table><thead><tr><th>Imported</th><th>Period covered</th><th class="r">New</th><th class="r">Known</th><th class="r">Skipped</th></tr></thead><tbody>
+    {% for i in imports %}<tr><td>{{ i.imported_at | local_datetime }}</td>
+      <td>{% if i.covered_from %}{{ i.covered_from | local_date }} to {{ i.covered_to | local_date }}{% else %}–{% endif %}</td>
+      <td class="r">{{ i.rows_inserted | number }}</td><td class="r">{{ i.rows_duplicate | number }}</td>
+      <td class="r" title="{% for k, v in i.rows_skipped.items() %}{{ k }}: {{ v }}{{ ', ' if not loop.last }}{% endfor %}">{{ i.rows_skipped.values() | sum | number }}</td></tr>{% endfor %}
+  </tbody></table></details>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Account</h2>
+  {% if connected %}
+  <form method="post" action="/disconnect" class="stack" data-confirm="Disconnect Spotify? New plays will stop being added.">
+    <label class="check"><input type="checkbox" name="delete_api_plays" value="true"> Also delete the plays that came from the hourly sync</label>
+    <button class="btn quiet">Disconnect Spotify</button>
+  </form>{% endif %}
+  <form method="post" action="/logout"><button class="btn quiet">Log out</button></form>
+</section>
+{% endblock %}

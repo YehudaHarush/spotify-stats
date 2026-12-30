@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Rhythm · Tally{% endblock %}
+{% block main %}
+<h1 class="page">Rhythm</h1>
+{{ m.filters(f, "/rhythm") }}
+{% if months %}
+{% set unit = "Streams" if f.metric == "streams" else "Minutes" %}
+{{ m.bar_chart(hours, unit ~ " by hour of day", "Hour", f.metric, "hours") }}
+{{ m.month_figure(months, unit ~ " by month", f.metric) }}
+{% else %}<p class="note">No plays in this period. Pick a longer one above.</p>{% endif %}
+{% endblock %}
