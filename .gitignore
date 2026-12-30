@@ -8,3 +8,6 @@ __pycache__/
 Streaming_History_*.json
 endsong_*.json
 /sample/
+
+# Written by the GitHub sign-in action during a release
+gha-creds-*.json
