@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Status · Tally{% endblock %}
-{% block head %}<script src="/static/vendor/fflate-0.8.4.js" defer></script><script src="/static/import.js" defer></script>{% endblock %}
 {% block main %}
 <h1 class="page">Status</h1>
 {% set auth = state.auth %}{% set connected = auth and auth.status == "active" %}
@@ -28,7 +27,7 @@
 <section class="panel">
   <h2>Import history</h2>
   <p>Choose the ZIP from Spotify's “Extended streaming history” package, or the JSON files inside it. Importing the same file again is safe.</p>
-  <form id="import" method="post" action="/import" enctype="multipart/form-data">
+  <form id="import" data-module="{{ asset('import.js') }}" data-zip="{{ asset('vendor/fflate-0.8.4.js') }}" method="post" action="/import" enctype="multipart/form-data">
     <input type="file" name="files" multiple required accept=".zip,.json,application/zip,application/json" aria-label="History files">
     <button class="btn">Import</button>
     <p class="note" id="import-note" role="status">Your browser removes IP addresses and other unneeded details before uploading.</p>

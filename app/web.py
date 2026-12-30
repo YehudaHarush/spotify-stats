@@ -1,4 +1,5 @@
 """Rendering helpers: templates, number and date formats, chart data."""
+import hashlib
 from datetime import datetime
 from pathlib import Path
 
@@ -12,6 +13,23 @@ HEAT_LEVELS = 5
 MONTHS_AS_BARS = 24    # longer histories are drawn as a year-by-month grid
 
 templates = Jinja2Templates(directory=HERE / "templates")
+
+
+def _fingerprint() -> str:
+    """Changes with every release that touches a page or a static file."""
+    digest = hashlib.sha256()
+    for path in sorted([*HERE.glob("static/**/*"), *HERE.glob("templates/*")]):
+        if path.is_file():
+            digest.update(path.name.encode() + path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+VERSION = _fingerprint()
+
+
+def asset(name: str) -> str:
+    """Address of a static file. It is new when the file is, so browsers may keep it for good."""
+    return f"/static/{name}?v={VERSION}"
 
 
 def number(value: float, decimals: int = 0) -> str:
@@ -39,7 +57,7 @@ def plural(count: int, word: str) -> str:
 
 templates.env.filters |= {"number": number, "short_days": short_days, "local_date": local_date,
                           "local_datetime": local_datetime}
-templates.env.globals |= {"plural": plural}
+templates.env.globals |= {"plural": plural, "asset": asset, "version": VERSION}
 
 
 def nice_max(value: float) -> float:

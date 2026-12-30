@@ -104,3 +104,15 @@ def test_empty_database(conn):
     assert stats.totals(conn)["streams"] == 0
     assert stats.by_month(conn) == [] and stats.top(conn, "album", "minutes") == []
     assert stats.entity(conn, "track", 999) is None
+
+
+@pytest.mark.parametrize("metric", stats.METRICS)
+def test_home_overview_equals_the_separate_queries(conn, metric):
+    load(conn, *[play(f"2024-01-{d:02d}T14:{m:02d}:00Z", 20_000 + 7_000 * (d * m % 9), title=f"Song {d * m % 7}",
+                      artist=f"Artist {m % 3}", album=f"Album {d % 2}") for d in range(1, 9) for m in range(1, 9)])
+    period = stats.make_period("custom", "2024-01-02", "2024-01-07")
+    seen = stats.overview(conn, metric, period)
+    assert seen["totals"] == stats.totals(conn, period)
+    for kind in stats.KINDS:
+        rows = [{k: v for k, v in r.items() if k != "kind"} for r in seen["tops"][kind]]
+        assert rows == stats.top(conn, kind, metric, period, 5)

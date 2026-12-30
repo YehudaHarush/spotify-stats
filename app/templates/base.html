@@ -1,18 +1,18 @@
 {% import "_macros.html" as m %}<!doctype html>
-<html lang="en">
+<html lang="en" data-version="{{ version }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a0a0a">
   <meta name="robots" content="noindex">
   <title>{% block title %}Tally{% endblock %}</title>
-  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="{{ asset('icon.svg') }}" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/icon-180.png">
   <link rel="manifest" href="/static/app.webmanifest">
   <meta name="apple-mobile-web-app-title" content="Tally">
-  <link rel="stylesheet" href="/static/app.css">
-  <script src="/static/app.js" defer></script>
-  {% block head %}{% endblock %}
+  <link rel="preload" href="/static/fonts/rubik-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ asset('app.css') }}">
+  <script type="module" src="{{ asset('app.js') }}"></script>
 </head>
 <body>
 {% set items = [("home", "/", "Home", "M4 11 12 4l8 7v9h-5v-6H9v6H4z"),
@@ -30,9 +30,9 @@
   </nav>
 </header>
 {% endblock %}
-<main>
+<main tabindex="-1">
   {% for p in problems or [] %}<p class="banner bad" role="alert"><b>Needs attention</b> {{ p }} <a href="/status">Open Status</a></p>{% endfor %}
-  {% if flash %}<p class="banner {{ flash[0] }}" role="status">{{ flash[1] }}</p>{% endif %}
+  {% if flash %}<p class="banner once {{ flash[0] }}" role="status">{{ flash[1] }}</p>{% endif %}
   {% block main %}{% endblock %}
 </main>
 <footer class="foot">{% block foot %}Listening data from Spotify. Times are shown in Israel time.{% endblock %}</footer>

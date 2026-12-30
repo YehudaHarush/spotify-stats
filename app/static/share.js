@@ -1,11 +1,6 @@
-"use strict";
 // Draws the share card on a canvas and exports it as a PNG.
-const data = JSON.parse(document.getElementById("card-data").textContent);
-const canvas = document.getElementById("card");
-const ctx = canvas.getContext("2d");
-const note = document.getElementById("share-note");
-const TILES = ["#6a3b4a", "#45507e", "#2f5f62", "#6e4c2b", "#5b3f7d", "#3f5f3e"];
-const TEXT = "#f4eefb", SOFT = "#b8aacb", ACCENT = "#ff9457";
+// Loaded by app.js when a page has data-module; `start` receives that element.
+let data, canvas, ctx, note, color;
 const LEFT = 104, WIDTH = 872, ART = 640, TOP = 104;
 
 const font = (size, weight = 400) => `${weight} ${size}px Rubik, sans-serif`;
@@ -16,9 +11,9 @@ function direction(text) {
   return strong && /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(strong[0]) ? "rtl" : "ltr";
 }
 
-function write(text, x, y, size, weight, color, align = "left", dir = direction(text)) {
+function write(text, x, y, size, weight, ink, align = "left", dir = direction(text)) {
   ctx.font = font(size, weight);
-  ctx.fillStyle = color;
+  ctx.fillStyle = ink;
   ctx.textAlign = align;
   ctx.direction = dir;
   ctx.fillText(text, x, y);
@@ -62,7 +57,7 @@ function drawArt(image) {
   ctx.beginPath();
   ctx.roundRect(LEFT, TOP, ART, ART, 14);
   ctx.clip();
-  ctx.fillStyle = image ? "#15111d" : TILES[data.tile];
+  ctx.fillStyle = image ? color("--bg") : color("--raised");
   ctx.fillRect(LEFT, TOP, ART, ART);
   if (image) { // whole picture, never cropped
     const scale = ART / Math.max(image.naturalWidth, image.naturalHeight);
@@ -70,7 +65,7 @@ function drawArt(image) {
     ctx.drawImage(image, LEFT + (ART - w) / 2, TOP + (ART - h) / 2, w, h);
   } else {
     ctx.textBaseline = "middle";
-    write([...data.name][0].toUpperCase(), LEFT + ART / 2, TOP + ART / 2 + 14, 300, 600, "#f4eefbcc", "center");
+    write([...data.name][0].toUpperCase(), LEFT + ART / 2, TOP + ART / 2 + 14, 300, 600, color("--soft"), "center");
     ctx.textBaseline = "alphabetic";
   }
   ctx.restore();
@@ -79,11 +74,11 @@ function drawArt(image) {
 function drawTally(x, y) {
   ctx.lineCap = "round";
   ctx.lineWidth = 9;
-  ctx.strokeStyle = TEXT;
+  ctx.strokeStyle = color("--text");
   ctx.beginPath();
   for (let i = 0; i < 4; i++) { ctx.moveTo(x + 14 + i * 24, y); ctx.lineTo(x + 14 + i * 24, y + 72); }
   ctx.stroke();
-  ctx.strokeStyle = ACCENT;
+  ctx.strokeStyle = color("--accent");
   ctx.beginPath(); ctx.moveTo(x, y + 58); ctx.lineTo(x + 100, y + 14); ctx.stroke();
 }
 
@@ -92,41 +87,41 @@ async function draw() {
   await Promise.all([400, 500, 600].map((w) => document.fonts.load(font(40, w), all + "0123456789 abc")));
   const image = await loadImage(data.art);
 
-  ctx.fillStyle = "#0e0b14";
+  ctx.fillStyle = color("--bg");
   ctx.fillRect(0, 0, 1080, 1350);
-  ctx.fillStyle = "#211a2d";
+  ctx.fillStyle = color("--card");
   ctx.beginPath(); ctx.roundRect(40, 40, 1000, 1270, 60); ctx.fill();
 
   drawArt(image);
   const side = LEFT + ART + 44;
   drawTally(side + 4, TOP + 8);
-  write("First play", side, TOP + ART - 162, 26, 400, SOFT);
-  write(data.first, side, TOP + ART - 126, 29, 500, TEXT);
-  write("Last play", side, TOP + ART - 46, 26, 400, SOFT);
-  write(data.last, side, TOP + ART - 10, 29, 500, TEXT);
+  write("First play", side, TOP + ART - 162, 26, 400, color("--soft"));
+  write(data.first, side, TOP + ART - 126, 29, 500, color("--text"));
+  write("Last play", side, TOP + ART - 46, 26, 400, color("--soft"));
+  write(data.last, side, TOP + ART - 10, 29, 500, color("--text"));
 
   const title = fitTitle(data.name);
   let y = TOP + ART + 40;
-  for (const line of title.lines) { y += title.size * 1.08; write(line, LEFT, y, title.size, 600, TEXT, "left", direction(data.name)); }
+  for (const line of title.lines) { y += title.size * 1.08; write(line, LEFT, y, title.size, 600, color("--text"), "left", direction(data.name)); }
   if (data.artist) {
     y += 52;
     ctx.font = font(38, 400);
-    write(shorten(data.artist, WIDTH), LEFT, y, 38, 400, SOFT);
+    write(shorten(data.artist, WIDTH), LEFT, y, 38, 400, color("--soft"));
   }
 
   // The numbers sit at the bottom, whatever the length of the title.
-  write(data.streams, LEFT - 4, 1132, 132, 600, ACCENT);
+  write(data.streams, LEFT - 4, 1132, 132, 600, color("--accent"));
   const after = LEFT + ctx.measureText(data.streams).width + 14;
-  write(data.streamsLabel, after, 1132, 42, 400, SOFT);
+  write(data.streamsLabel, after, 1132, 42, 400, color("--soft"));
   let x = LEFT;
   for (const [value, label] of data.facts) {
-    write(value, x, 1212, 46, 600, TEXT);
+    write(value, x, 1212, 46, 600, color("--text"));
     x += ctx.measureText(value).width + 12;
-    write(label, x, 1212, 30, 400, SOFT);
+    write(label, x, 1212, 30, 400, color("--soft"));
     x += ctx.measureText(label).width + 44;
   }
-  write("Tally", LEFT, 1274, 26, 600, SOFT);
-  write("Listening data from Spotify", LEFT + WIDTH, 1274, 26, 400, SOFT, "right");
+  write("Tally", LEFT, 1274, 26, 600, color("--soft"));
+  write("Listening data from Spotify", LEFT + WIDTH, 1274, 26, 400, color("--soft"), "right");
 
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
   const safe = data.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").trim() || data.kind;
@@ -148,4 +143,13 @@ async function draw() {
   if (data.art && !image) note.textContent = "The cover could not be loaded, so the card uses a letter instead.";
   canvas.dataset.ready = "true";
 }
-draw();
+
+export default function start(root) {
+  data = JSON.parse(document.getElementById("card-data").textContent);
+  canvas = root.querySelector("#card");
+  ctx = canvas.getContext("2d");
+  note = root.querySelector("#share-note");
+  const theme = getComputedStyle(document.documentElement);
+  color = (name) => theme.getPropertyValue(name).trim();
+  return draw();
+}

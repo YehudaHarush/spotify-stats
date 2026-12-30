@@ -1,9 +1,14 @@
-"use strict";
 // Reads the export in the browser, keeps only the fields the app needs, and uploads one small
 // ZIP. IP addresses never leave the computer, and the upload stays far below the host's limit.
 // Without JavaScript the form still works and the server drops the same fields.
-const form = document.getElementById("import");
-const note = document.getElementById("import-note");
+// Loaded by app.js when a page has data-module; `start` receives the form.
+function loadZip(src) {
+  return globalThis.fflate ? Promise.resolve() : new Promise((resolve, reject) => {
+    const script = Object.assign(document.createElement("script"), { src, onload: resolve });
+    script.onerror = () => reject(new Error("The import tool could not be loaded"));
+    document.head.append(script);
+  });
+}
 
 function slim(row) {
   if (!row || typeof row !== "object") return row;
@@ -32,11 +37,11 @@ function convert(name, bytes) {
   return rows.map(slim);
 }
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
+async function send(form, note, open) {
   const button = form.querySelector("button");
   button.disabled = true;
   try {
+    await loadZip(form.dataset.zip);
     const output = {};
     let index = 0;
     const add = (name, bytes) => {
@@ -62,10 +67,18 @@ form.addEventListener("submit", async (event) => {
     body.append("files", new Blob([fflate.zipSync(output, { level: 6 })]), "history.zip");
     const response = await fetch(form.action, { method: "POST", body, redirect: "manual" });
     if (response.type !== "opaqueredirect") throw new Error(`The import failed (HTTP ${response.status})`);
-    location.href = "/status"; // the result is shown there
+    open("/status"); // the result is shown there
   } catch (error) {
     note.textContent = `${error.message}. Nothing was imported.`;
     note.classList.add("problem");
     button.disabled = false;
   }
-});
+}
+
+export default function start(form, open) {
+  const note = form.querySelector("#import-note");
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    send(form, note, open);
+  });
+}

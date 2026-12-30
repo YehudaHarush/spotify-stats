@@ -4,7 +4,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 from typing import Annotated, Callable
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -12,19 +12,24 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import account, db, stats
+from .cache import ResultCache
 from .config import Settings, load_settings
 from .importer import BadImport, run_import
 from .spotify import SpotifyClient, SpotifyError
 from .sync import run_sync, status as sync_status
-from .web import HERE, flash, hour_chart, month_chart, plural, render
+from .web import HERE, VERSION, flash, hour_chart, month_chart, plural, render
 
 log = logging.getLogger("app")
 
-PUBLIC = {"/login", "/auth/start", "/auth/callback", "/auth/dev", "/internal/sync"}
+PUBLIC = {"/login", "/auth/start", "/auth/callback", "/auth/dev", "/internal/sync", "/sw.js"}
 SESSION_DAYS = 30
+VIEW_COOKIE = "tally_view"  # the last time range and metric, written by app.js
+PAGE_SIZE = 50
+MAX_SONGS = 1000
 IMAGE_HOSTS = (".scdn.co", ".spotifycdn.com")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 KIND_OF = {"tracks": "track", "artists": "artist", "albums": "album"}
@@ -67,8 +72,18 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
+    cache = app.state.cache = ResultCache()
+
     def database():
         return app.state.pool.connection()
+
+    def cached(key: tuple, compute: Callable) -> dict:
+        """The data of one page, from memory when nothing has changed since it was read."""
+        def read() -> dict:
+            with database() as conn:
+                problems = cache.get(("problems",), lambda: sync_status(conn)["problems"])
+                return {"problems": problems, **compute(conn)}
+        return cache.get(key, read)
 
     def is_owner(user: str | None) -> bool:
         if settings.dev_login and user == "dev":
@@ -90,9 +105,13 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
                         else JSONResponse({"detail": "Log in first"}, 401))
         else:
             response = await call_next(request)
+            if request.method not in ("GET", "HEAD") or path == "/auth/callback":
+                cache.clear()  # syncs, imports and logins change what the pages show
         for name, value in SECURITY_HEADERS.items():
             response.headers[name] = value
-        # Static files are revalidated, so a new release is picked up at once.
+        if path.startswith("/static/") and response.status_code == 200 and (
+                request.query_params.get("v") == VERSION or path.startswith("/static/fonts/")):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         response.headers.setdefault(
             "Cache-Control", "no-cache" if path.startswith("/static/") else "private, no-store")
         return response
@@ -100,6 +119,8 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
     app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, https_only=settings.is_https,
                        same_site="lax", max_age=SESSION_DAYS * 86400,
                        session_cookie="__Host-tally" if settings.is_https else "tally")
+
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, error: StarletteHTTPException):
@@ -158,65 +179,73 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
         request.session.clear()
         return RedirectResponse("/login", 303)
 
+    @app.get("/sw.js")
+    def service_worker():
+        """Served from the root, because a service worker only controls paths below its own."""
+        script = (HERE / "static" / "sw.js").read_text().replace("__VERSION__", VERSION)
+        return Response(script, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
     # --- pages ---------------------------------------------------------------------------
 
     def read_filters(request: Request) -> dict:
-        """Time range and metric from the query string, plus what the filter bar needs."""
-        q = request.query_params
+        """Time range and metric, plus what the filter bar needs. They come from the address, or
+        from the last choice when the address does not say."""
+        q = dict(request.query_params)
+        remembered = not {"range", "by"} & q.keys()
+        if remembered:
+            q |= dict(parse_qsl(unquote(request.cookies.get(VIEW_COOKIE, ""))[:200]))
         metric = q.get("by") if q.get("by") in stats.METRICS else "streams"
         problem = None
         try:
             period = stats.make_period(q.get("range", "4w"), q.get("from", ""), q.get("to", ""))
         except stats.BadPeriod as error:
-            period, problem = stats.make_period("4w"), str(error)
+            period, problem = stats.make_period("4w"), None if remembered else str(error)
         keep = {"range": period.key, "by": metric}
         if period.key == "custom":
             keep |= {"from": period.date_from.isoformat(), "to": period.date_to.isoformat()}
         return {"period": period, "metric": metric, "problem": problem, "ranges": stats.RANGES,
+                "key": tuple(keep.values()),
                 "query": lambda **change: "?" + urlencode({**keep, **change})}
-
-    def page(request: Request, conn, template: str, **context):
-        return render(request, template, problems=sync_status(conn)["problems"], **context)
 
     @app.get("/")
     def home(request: Request):
         f = read_filters(request)
-        with database() as conn:
-            return page(
-                request, conn, "home.html", nav="home", f=f,
-                totals=stats.totals(conn, f["period"]),
-                tops={plural_name: stats.top(conn, kind, f["metric"], f["period"], 5)
-                      for plural_name, kind in KIND_OF.items()},
-                has_data=conn.execute("SELECT EXISTS (SELECT 1 FROM plays) AS x").fetchone()["x"])
+
+        def read(conn):
+            seen = stats.overview(conn, f["metric"], f["period"])
+            return {"totals": seen["totals"],
+                    "tops": {plural_name: seen["tops"][kind] for plural_name, kind in KIND_OF.items()},
+                    "has_data": bool(seen["totals"]["plays"]) or conn.execute(
+                        "SELECT EXISTS (SELECT 1 FROM plays) AS x").fetchone()["x"]}
+        return render(request, "home.html", nav="home", f=f, **cached(("home", *f["key"]), read))
 
     @app.get("/top/{plural_name}")
     def top(request: Request, plural_name: str, page_number: int = 1):
         if plural_name not in KIND_OF:
             raise HTTPException(404)
-        f, size = read_filters(request), 50
+        f, kind = read_filters(request), KIND_OF[plural_name]
         page_number = min(max(page_number, 1), 10_000)
-        with database() as conn:
-            kind = KIND_OF[plural_name]
-            rows = stats.top(conn, kind, f["metric"], f["period"], size + 1, (page_number - 1) * size)
-            best = stats.top(conn, kind, f["metric"], f["period"], 1)
-            return page(request, conn, "top.html", nav="top", f=f, kind=kind, plural_name=plural_name,
-                        rows=rows[:size], best=best[0] if best else None,
-                        page_number=page_number, has_more=len(rows) > size)
+
+        def read(conn):
+            rows = stats.top(conn, kind, f["metric"], f["period"], PAGE_SIZE + 1, (page_number - 1) * PAGE_SIZE)
+            best = rows if page_number == 1 else stats.top(conn, kind, f["metric"], f["period"], 1)
+            return {"rows": rows[:PAGE_SIZE], "best": best[0] if best else None,
+                    "has_more": len(rows) > PAGE_SIZE}
+        return render(request, "top.html", nav="top", f=f, kind=kind, plural_name=plural_name,
+                      page_number=page_number, **cached(("top", kind, page_number, *f["key"]), read))
 
     @app.get("/rhythm")
     def rhythm(request: Request):
         f = read_filters(request)
-        with database() as conn:
-            return page(request, conn, "rhythm.html", nav="rhythm", f=f,
-                        hours=hour_chart(stats.by_hour(conn, f["period"]), f["metric"]),
-                        months=month_chart(stats.by_month(conn, f["period"]), f["metric"]))
+        return render(request, "rhythm.html", nav="rhythm", f=f, **cached(("rhythm", *f["key"]), lambda conn: {
+            "hours": hour_chart(stats.by_hour(conn, f["period"]), f["metric"]),
+            "months": month_chart(stats.by_month(conn, f["period"]), f["metric"])}))
 
     @app.get("/search")
     def search(request: Request, q: str = ""):
         q = q.strip()[:200]
-        with database() as conn:
-            return page(request, conn, "search.html", nav="search", q=q,
-                        found=stats.search(conn, q) if q else None)
+        return render(request, "search.html", nav="search", q=q, **cached(
+            ("search", q), lambda conn: {"found": stats.search(conn, q) if q else None}))
 
     def load_entity(conn, kind: str, entity_id: int) -> dict:
         found = stats.entity(conn, kind, entity_id) if kind in stats.KINDS else None
@@ -225,27 +254,27 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
         return found
 
     @app.get("/{kind}/{entity_id:int}")
-    def entity(request: Request, kind: str, entity_id: int, songs: str = ""):
-        with database() as conn:
+    def entity(request: Request, kind: str, entity_id: int, songs: int = 10):
+        shown, me, metric = min(max(songs, 10), MAX_SONGS), (kind, entity_id), "streams"
+
+        def read(conn):
             item = load_entity(conn, kind, entity_id)
-            me = (kind, entity_id)
-            metric, shown = "streams", 1000 if songs == "all" else 10
             tracks = stats.top(conn, "track", metric, limit=shown + 1, within=me) if kind != "track" else []
-            return page(
-                request, conn, "entity.html", kind=kind, item=item,
-                totals=stats.totals(conn, stats.ALL_TIME, *me),
-                hours=hour_chart(stats.by_hour(conn, stats.ALL_TIME, *me), metric),
-                months=month_chart(stats.by_month(conn, stats.ALL_TIME, *me), metric),
-                tracks=tracks[:shown], more_tracks=len(tracks) > shown,
-                albums=stats.top(conn, "album", metric, limit=100, within=me) if kind == "artist" else [],
-                on_albums=stats.track_albums(conn, entity_id) if kind == "track" else [])
+            return {
+                "item": item, "totals": stats.totals(conn, stats.ALL_TIME, *me),
+                "hours": hour_chart(stats.by_hour(conn, stats.ALL_TIME, *me), metric),
+                "months": month_chart(stats.by_month(conn, stats.ALL_TIME, *me), metric),
+                "tracks": tracks[:shown],
+                "more_songs": shown + PAGE_SIZE if len(tracks) > shown and shown < MAX_SONGS else None,
+                "albums": stats.top(conn, "album", metric, limit=100, within=me) if kind == "artist" else [],
+                "on_albums": stats.track_albums(conn, entity_id) if kind == "track" else []}
+        return render(request, "entity.html", kind=kind, **cached(("entity", kind, entity_id, shown), read))
 
     @app.get("/share/{kind}/{entity_id:int}")
     def share(request: Request, kind: str, entity_id: int):
-        with database() as conn:
-            item = load_entity(conn, kind, entity_id)
-            return page(request, conn, "share.html", kind=kind, item=item,
-                        totals=stats.totals(conn, stats.ALL_TIME, kind, entity_id))
+        return render(request, "share.html", kind=kind, **cached(("share", kind, entity_id), lambda conn: {
+            "item": load_entity(conn, kind, entity_id),
+            "totals": stats.totals(conn, stats.ALL_TIME, kind, entity_id)}))
 
     @app.get("/art/{kind}/{entity_id:int}")
     def art(kind: str, entity_id: int):

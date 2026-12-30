@@ -107,7 +107,14 @@ def _where(period: Period, kind: str | None = None, entity_id: int | None = None
     return " AND ".join(clauses), params
 
 
+def _minutes(row: dict) -> dict:
+    row["minutes"] = row["ms"] / 60_000
+    return row
+
+
 def _with_details(conn, kind: str, rows: list[dict]) -> list[dict]:
+    if not rows:
+        return []
     details = {r["id"]: r for r in conn.execute(_DETAILS[kind], {"ids": [r["id"] for r in rows]})}
     return [{**r, **details[r["id"]]} for r in rows]
 
@@ -127,10 +134,54 @@ def totals(conn: psycopg.Connection, period: Period = ALL_TIME,
                count(DISTINCT artist_id) AS artists
         FROM v_plays WHERE {where}
         """, params).fetchone()
-    row["minutes"] = row["ms"] / 60_000
+    return _units(row)
+
+
+def _units(row: dict) -> dict:
     row["hours"] = row["ms"] / 3_600_000
     row["days"] = row["ms"] / 86_400_000
-    return row
+    return _minutes(row)
+
+
+# Plays are added up per Spotify URI before the joins, which then touch thousands of rows
+# instead of every play.
+_PER_URI = """
+    SELECT u.track_id, u.album_id, t.artist_id, p.*
+    FROM (SELECT track_uri, count(*) AS plays, count(*) FILTER (WHERE is_stream) AS streams,
+                 sum(ms_played)::bigint AS ms, count(*) FILTER (WHERE is_estimated) AS estimated_plays,
+                 min(played_at) AS first_play, max(played_at) AS last_play
+          FROM plays WHERE {where} GROUP BY track_uri) p
+    JOIN track_uris u USING (track_uri) JOIN tracks t USING (track_id)"""
+
+
+def overview(conn: psycopg.Connection, metric: str, period: Period = ALL_TIME, limit: int = 5) -> dict:
+    """The totals and the three top lists of the Home page, from a single pass over the plays."""
+    if metric not in METRICS:
+        raise ValueError(metric)
+    where, params = _where(period)
+    first, second = ("streams", "ms") if metric == "streams" else ("ms", "streams")
+    ranked = " UNION ALL ".join(
+        f"""(SELECT '{kind}' AS kind, {kind}_id AS id, sum(streams)::bigint AS streams, sum(ms)::bigint AS ms,
+                    row_number() OVER (ORDER BY sum({first}) DESC, sum({second}) DESC, {kind}_id) AS rank
+             FROM x GROUP BY {kind}_id HAVING sum({first}) > 0
+             ORDER BY rank LIMIT %(limit)s)"""
+        for kind in KINDS)
+    row = conn.execute(
+        f"""
+        WITH x AS MATERIALIZED ({_PER_URI.format(where=where)}), ranked AS ({ranked})
+        SELECT coalesce(sum(streams), 0)::bigint AS streams, coalesce(sum(plays), 0)::bigint AS plays,
+               coalesce(sum(ms), 0)::bigint AS ms,
+               coalesce(sum(estimated_plays), 0)::bigint AS estimated_plays,
+               min(first_play) AS first_play, max(last_play) AS last_play,
+               count(DISTINCT track_id) AS tracks, count(DISTINCT album_id) AS albums,
+               count(DISTINCT artist_id) AS artists,
+               (SELECT json_agg(ranked ORDER BY rank) FROM ranked) AS ranked
+        FROM x
+        """, {**params, "limit": limit}).fetchone()
+    rows = row.pop("ranked") or []
+    tops = {kind: _with_details(conn, kind, [_minutes(r) for r in rows if r["kind"] == kind])
+            for kind in KINDS}
+    return {"totals": _units(row), "tops": tops}
 
 
 def top(conn: psycopg.Connection, kind: str, metric: str, period: Period = ALL_TIME,
@@ -140,20 +191,27 @@ def top(conn: psycopg.Connection, kind: str, metric: str, period: Period = ALL_T
     if kind not in KINDS or metric not in METRICS:
         raise ValueError((kind, metric))
     where, params = _where(period, *(within or (None, None)))
+    metric_column = "streams" if metric == "streams" else "ms"
     order = "streams DESC, ms DESC" if metric == "streams" else "ms DESC, streams DESC"
+    # One artist's plays are found through an index. For everything, add up per URI first.
+    source = (f"(SELECT *, is_stream::int AS streams, ms_played AS ms FROM v_plays WHERE {where})"
+              if within else f"({_PER_URI.format(where=where)})")
     rows = conn.execute(
         f"""
-        SELECT {kind}_id AS id, count(*) FILTER (WHERE is_stream) AS streams,
-               sum(ms_played)::bigint AS ms
-        FROM v_plays WHERE {where}
-        GROUP BY {kind}_id
-        HAVING {'count(*) FILTER (WHERE is_stream)' if metric == 'streams' else 'sum(ms_played)'} > 0
+        SELECT {kind}_id AS id, sum(streams)::bigint AS streams, sum(ms)::bigint AS ms
+        FROM {source} x
+        GROUP BY {kind}_id HAVING sum({metric_column}) > 0
         ORDER BY {order}, id LIMIT %(limit)s OFFSET %(offset)s
         """, {**params, "limit": limit, "offset": offset}).fetchall()
     for rank, row in enumerate(rows, offset + 1):
         row["rank"] = rank
-        row["minutes"] = row["ms"] / 60_000
+        _minutes(row)
     return _with_details(conn, kind, rows)
+
+
+def _plays(kind: str | None) -> str:
+    """The joins of v_plays are only needed to pick one track, artist or album."""
+    return "v_plays" if kind else "plays"
 
 
 def by_hour(conn: psycopg.Connection, period: Period = ALL_TIME,
@@ -165,10 +223,10 @@ def by_hour(conn: psycopg.Connection, period: Period = ALL_TIME,
         FROM generate_series(0, 23) AS h
         LEFT JOIN (SELECT extract(hour FROM played_at AT TIME ZONE %(tz)s)::int AS h,
                           count(*) FILTER (WHERE is_stream) AS streams, sum(ms_played) AS ms
-                   FROM v_plays WHERE {where} GROUP BY 1) p USING (h)
+                   FROM {_plays(kind)} WHERE {where} GROUP BY 1) p USING (h)
         ORDER BY h
         """, params).fetchall()
-    return [{**r, "minutes": r["ms"] / 60_000} for r in rows]
+    return [_minutes(r) for r in rows]
 
 
 def by_month(conn: psycopg.Connection, period: Period = ALL_TIME,
@@ -180,13 +238,13 @@ def by_month(conn: psycopg.Connection, period: Period = ALL_TIME,
         WITH m AS (
             SELECT date_trunc('month', played_at AT TIME ZONE %(tz)s) AS month,
                    count(*) FILTER (WHERE is_stream) AS streams, sum(ms_played) AS ms
-            FROM v_plays WHERE {where} GROUP BY 1)
+            FROM {_plays(kind)} WHERE {where} GROUP BY 1)
         SELECT g::date AS month, coalesce(streams, 0) AS streams, coalesce(ms, 0)::bigint AS ms
         FROM generate_series((SELECT min(month) FROM m), (SELECT max(month) FROM m),
                              interval '1 month') AS g
         LEFT JOIN m ON m.month = g ORDER BY g
         """, params).fetchall()
-    return [{**r, "minutes": r["ms"] / 60_000} for r in rows]
+    return [_minutes(r) for r in rows]
 
 
 def entity(conn: psycopg.Connection, kind: str, entity_id: int) -> dict | None:
@@ -224,6 +282,6 @@ def search(conn: psycopg.Connection, query: str, limit: int = 20) -> dict[str, l
             GROUP BY hit.id ORDER BY streams DESC, ms DESC, hit.id LIMIT %(limit)s
             """, params).fetchall()
         for row in rows:
-            row["minutes"] = row["ms"] / 60_000
+            _minutes(row)
         found[kind] = _with_details(conn, kind, rows)
     return found

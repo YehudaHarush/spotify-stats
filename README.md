@@ -115,6 +115,13 @@ Expected: zero to a few cents a month.
 
 Google lists outbound data to the Middle East at 0.15 USD per GB, and its pages differ on whether the first GB each month is free there. One person's use of this app is far below 1 GB.
 
+## Speed
+
+- Tabs and filters change inside the page (`app/static/app.js`). A page that was seen before shows at once and is refreshed in the background.
+- A service worker (`app/static/sw.js`) keeps the last pages in your browser, so the app opens at once while the server is still waking up. Logging out deletes them.
+- The server keeps query results in memory for up to five minutes and drops them after every sync, import or login (`app/cache.py`). This relies on there being a single instance.
+- To measure with invented data, create an empty local database whose name ends in `_perf` and run `python -m scripts.make_load_data postgresql://.../stats_perf 150000`. The script refuses any other name, and any database that already has plays.
+
 ## How it counts
 
 - A **stream** is a play of at least 30 seconds. **Minutes** add up every play, including short ones. First and last play also include short ones.
@@ -192,6 +199,7 @@ The tests wipe their database, so they refuse any database whose name does not e
 | `app/sync.py`, `app/spotify.py` | Hourly sync, artwork, Spotify client |
 | `app/account.py` | Encrypted login and token refresh |
 | `app/stats.py` | All statistics, as SQL. The view `v_plays` is handy for your own queries |
+| `app/cache.py` | Query results kept in memory |
 | `app/main.py`, `app/web.py`, `app/templates/`, `app/static/` | Pages and access control |
 | `deploy/gcp.sh`, `deploy/connect_github.sh` | Setup, and the one-time link for releases from GitHub |
 

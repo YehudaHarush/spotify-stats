@@ -4,6 +4,8 @@ WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app app
+# Ready-made bytecode shortens the start after a quiet hour.
+RUN python -m compileall -q app
 RUN useradd --no-create-home runner
 USER runner
 # One worker is enough for one person. The access log stays off because the login callback

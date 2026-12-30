@@ -10,9 +10,10 @@ from dataclasses import replace
 
 import pytest
 
+from app.importer import run_import
 from app.main import create_app
 
-from .conftest import TEST_URL, play
+from .conftest import TEST_URL, as_file, play
 from .fake_spotify import SETTINGS, FakeSpotify
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -28,8 +29,8 @@ def page(conn):
     base = f"http://127.0.0.1:{port}"
     fake = FakeSpotify()
     settings = replace(SETTINGS, database_url=TEST_URL, base_url=base, dev_login=True)
-    server = uvicorn.Server(uvicorn.Config(create_app(settings, fake.client, outside_http=fake.http),
-                                           port=port, log_level="warning"))
+    app = create_app(settings, fake.client, outside_http=fake.http)
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     while not server.started:
@@ -41,7 +42,8 @@ def page(conn):
             pytest.skip("no browser: run `playwright install chromium` or set CHROME_PATH")
         page = browser.new_page(base_url=base, viewport={"width": 390, "height": 800},
                                 accept_downloads=True)
-        page.problems = []
+        page.set_default_timeout(8000)
+        page.problems, page.app = [], app
         page.on("pageerror", lambda e: page.problems.append(str(e)))
         page.on("console", lambda m: page.problems.append(m.text) if m.type == "error" else None)
         page.goto("/login")
@@ -107,3 +109,85 @@ def test_import_problems_are_explained(page):
     old = json.dumps([{"endTime": "2024-01-01 10:00", "msPlayed": 5}]).encode()
     upload(page, {"name": "StreamingHistory0.json", "mimeType": "application/json", "buffer": old})
     page.wait_for_selector("text=Request \"Extended streaming history\"")
+
+
+def fill(page, conn):
+    """Six plays, imported behind the app's back, so its memory is cleared like after an import."""
+    run_import(conn, [as_file([play(f"2024-0{m}-05T14:00:00Z") for m in range(1, 7)])])
+    page.app.state.cache.clear()
+
+
+SAVED_PAGES = """const saved_pages = async () => {
+  const found = [];
+  for (const name of await caches.keys()) if (name.startsWith("pages-"))
+    found.push(...(await (await caches.open(name)).keys()).map((request) => request.url));
+  return found;
+};"""
+
+
+def until(page, check):
+    """Waits for an async condition that is given as a JavaScript function."""
+    for _ in range(80):
+        if page.evaluate(f"async () => {{ {SAVED_PAGES} return !!(await ({check})()); }}"):
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"never true: {check}")
+
+
+def test_tabs_change_without_a_reload_and_keep_the_chosen_view(page, conn):
+    fill(page, conn)
+    page.goto("/")
+    page.evaluate("window.sameDocument = true")
+    page.click(".filters >> text=All")
+    page.wait_for_selector(".hero >> text=All time")
+    page.click(".filters >> text=Minutes")
+    page.click(".tabs >> text=Rhythm")
+    page.wait_for_selector("text=Minutes by hour of day")
+    page.click(".tabs >> text=Search")
+    page.wait_for_selector("h1 >> text=Search")
+    page.click(".tabs >> text=Top")
+    page.wait_for_selector("h1 >> text=Top tracks")
+    assert "range=all" in page.url and "by=minutes" in page.url
+    page.click(".ledger a")
+    page.wait_for_selector(".facts")
+    page.go_back()
+    page.wait_for_selector("h1 >> text=Top tracks")
+    assert page.evaluate("window.sameDocument") is True
+    page.goto("/")  # the next launch, from the home screen address
+    page.wait_for_selector(".hero >> text=All time")
+    assert page.problems == []
+
+
+def test_next_launch_shows_the_saved_page_first_and_then_new_numbers(page, conn):
+    fill(page, conn)
+    page.goto("/?range=all&by=streams")
+    until(page, """async () => (await navigator.serviceWorker.ready)
+        && !!(await saved_pages()).find((address) => address.endsWith(":" + location.port + "/"))""")
+    # Other views are loaded ahead of time, but "/" keeps the chosen one.
+    until(page, "async () => (await saved_pages()).length >= 8")
+    assert "<p class=\"over\">All time</p>\n  <h1><b>6</b> streams" in page.evaluate(
+        "async () => (await caches.match('/')).text()")
+    run_import(conn, [as_file([play("2024-09-05T14:00:00Z")], "Streaming_History_Audio_2024_1.json")])
+    page.app.state.cache.clear()  # what a sync or import in the app does
+    page.goto("/", wait_until="commit")
+    page.wait_for_selector(".hero b")
+    page.wait_for_function("() => document.querySelector('.hero b').textContent === '7'")
+
+    page.goto("/status")
+    page.click("text=Log out")
+    page.wait_for_selector("text=Log in with Spotify")
+    until(page, "async () => (await saved_pages()).length === 0")
+    page.goto("/")
+    page.wait_for_selector("text=Log in with Spotify")
+    assert page.problems == []
+
+
+def test_expired_login_never_leaves_the_old_page_on_screen(page, conn):
+    fill(page, conn)
+    page.goto("/?range=all")
+    page.wait_for_function("() => navigator.serviceWorker.ready.then(() => true)")
+    page.goto("/?range=all")  # now through the service worker
+    assert page.evaluate("!!navigator.serviceWorker.controller")
+    page.context.clear_cookies(name="tally")
+    page.goto("/?range=all")
+    page.wait_for_selector("text=Log in with Spotify")

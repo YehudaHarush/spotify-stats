@@ -23,7 +23,7 @@
 {% if on_albums | length > 1 %}<p class="note">Counted together from {{ on_albums | length }} releases: {% for a in on_albums %}<a href="/album/{{ a.id }}"><bdi>{{ a.name }}</bdi></a>{{ ", " if not loop.last }}{% endfor %}.</p>
 {% elif on_albums %}<p class="note">From the album <a href="/album/{{ on_albums[0].id }}"><bdi>{{ on_albums[0].name }}</bdi></a>.</p>{% endif %}
 {% if tracks or albums %}<div class="two">
-  {% if tracks %}<section><h2>Songs</h2>{{ m.ledger(tracks, "track", "streams", show_artist=False) }}{% if more_tracks %}<p><a class="btn quiet" href="?songs=all">Show all songs</a></p>{% endif %}</section>{% endif %}
+  {% if tracks %}<section><h2>Songs</h2>{{ m.ledger(tracks, "track", "streams", show_artist=False) }}{% if more_songs %}<p><a class="btn quiet" href="/{{ kind }}/{{ item.id }}?songs={{ more_songs }}">Show 50 more</a></p>{% endif %}</section>{% endif %}
   {% if albums %}<section><h2>Albums</h2>{{ m.ledger(albums, "album", "streams", show_artist=False) }}</section>{% endif %}
 </div>{% endif %}
 {{ m.month_figure(months, "Streams by month", "streams") }}

@@ -246,3 +246,48 @@ def test_home_screen_files_load_without_a_login(make_client):
     for icon in manifest.json()["icons"]:
         image = client.get(icon["src"])
         assert image.status_code == 200 and image.content.startswith(b"\x89PNG")
+
+
+def test_the_last_view_is_remembered_but_the_address_wins(make_client):
+    client = make_client()
+    log_in(client)
+    client.cookies.set("tally_view", "range%3Dall%26by%3Dminutes")
+    chosen = re.findall(r'aria-current="true">([^<]+)<', client.get("/rhythm").text)
+    assert chosen == ["All", "Minutes"]
+    assert re.findall(r'aria-current="true">([^<]+)<', client.get("/rhythm?range=6m").text) == ["6M", "Streams"]
+    client.cookies.set("tally_view", "range%3Dcustom%26from%3Dnonsense")
+    page = client.get("/rhythm")
+    assert page.status_code == 200 and "Pick a start date" not in page.text
+
+
+def test_new_plays_show_at_once_although_results_are_cached(make_client, fake):
+    client = make_client()
+    log_in(client)
+    assert "Nothing counted yet" in client.get("/").text
+    fake.items = api_items(utc("2024-01-05T14:00:00"), 3)
+    client.post("/internal/sync", headers={"Authorization": "Bearer good"})
+    assert "<b>3</b> streams" in client.get("/?range=all").text
+
+
+def test_versioned_files_are_kept_and_others_are_checked(make_client):
+    client = make_client()
+    page = client.get("/login").text
+    versioned = re.search(r'href="(/static/app\.css\?v=[0-9a-f]+)"', page).group(1)
+    assert "immutable" in client.get(versioned).headers["cache-control"]
+    assert client.get("/static/app.css").headers["cache-control"] == "no-cache"
+    assert client.get("/static/app.css?v=old").headers["cache-control"] == "no-cache"
+    worker = client.get("/sw.js")
+    assert versioned.split("=")[1] in worker.text and "__VERSION__" not in worker.text
+
+
+def test_long_song_lists_grow_in_steps(make_client, conn):
+    rows = [play(f"2024-01-05T{i // 60:02d}:{i % 60:02d}:00Z", title=f"Song {i}") for i in range(130)]
+    run_import(conn, [as_file(rows)])
+    client = make_client()
+    log_in(client)
+    artist = conn.execute("SELECT artist_id FROM artists").fetchone()["artist_id"]
+    for address, count, more in ((f"/artist/{artist}", 10, "songs=60"), (f"/artist/{artist}?songs=60", 60, "songs=110"),
+                                 (f"/artist/{artist}?songs=160", 130, None)):
+        page = client.get(address).text
+        assert page.count('href="/track/') == count
+        assert (more in page) if more else "Show 50 more" not in page
