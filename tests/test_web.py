@@ -236,3 +236,13 @@ def test_security_headers(make_client):
                                             (10_641, 12_000), (99, 100), (999.5, 1000)])
 def test_nice_max(value, expected):
     assert nice_max(value) == expected
+
+
+def test_home_screen_files_load_without_a_login(make_client):
+    client = make_client()
+    assert "/static/app.webmanifest" in client.get("/login").text
+    manifest = client.get("/static/app.webmanifest")
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    for icon in manifest.json()["icons"]:
+        image = client.get(icon["src"])
+        assert image.status_code == 200 and image.content.startswith(b"\x89PNG")

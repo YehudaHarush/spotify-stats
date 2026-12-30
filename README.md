@@ -87,6 +87,10 @@ If Spotify answers with HTTP 403, check that the account has Premium. If you log
 2. An hour later, check that a new run is listed there. In Cloud Scheduler you can also click **Force run** on `tally-sync`.
 3. When Spotify's ZIP arrives, choose it on the **Status** page. Upload the whole ZIP, so that no period is missing.
 
+### Put it on your phone (optional)
+
+On an iPhone, open the app address in Safari, tap **Share**, then **Add to Home Screen**, and keep **Open as Web App** on. The app needs an internet connection. The home screen app may ask you to log in once more.
+
 ## Living with it
 
 - **Every six months, reconnect Spotify** on the Status page. Spotify ends each login after 180 days, and refreshing it does not extend that. You get a reminder 14 and 3 days before.

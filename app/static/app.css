@@ -22,7 +22,7 @@ main { max-width: 1080px; margin: 0 auto; padding: 12px 18px 32px; display: grid
 main > *, .three > *, .two > * { min-width: 0; }
 
 /* Navigation: a bottom bar on phones, a top bar on wider screens */
-.bar { max-width: 1080px; margin: 0 auto; padding: 14px 18px 4px; }
+.bar { max-width: 1080px; margin: 0 auto; padding: calc(14px + env(safe-area-inset-top)) 18px 4px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 1.15rem; text-decoration: none; }
 .tally { width: 28px; height: 24px; fill: none; stroke-width: 3; stroke-linecap: round; }
 .tally .s { stroke: var(--text); } .tally .x { stroke: var(--accent); }
