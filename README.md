@@ -42,7 +42,9 @@ This check e-mails you when the app reports a failure, and also when the app goe
 ### 4. Prepare Google Cloud
 
 1. In the [Google Cloud console](https://console.cloud.google.com/projectcreate), create a project and link a billing account. A payment card is required even if you stay inside the free tier.
-2. Under [Budgets & alerts](https://console.cloud.google.com/billing/budgets), create a budget of 1 USD with e-mail alerts. A budget warns you, it does not stop spending.
+2. Under [Budgets & alerts](https://console.cloud.google.com/billing/budgets), click **Create new budget** and select **Spend cap enforcement**. Choose this project, the service **Cloud Run**, and an amount of 2 USD. If Cloud Run is not listed yet, do this right after step 5.
+
+A [spend cap](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps) pauses the app when its estimated cost for the month passes the amount, and e-mails you. It is not instant, so a small overrun is possible and is charged. It covers only Cloud Run, which is the only part that visitors can use up. The app is also limited to one small server at a time. Kept busy day and night for a whole month, that server would cost about 65 USD, so the cap stops it long before that.
 
 New Google accounts start with a 90-day free trial, during which nothing is charged. **Before it ends, upgrade to a paid billing account** in the console. Otherwise Google stops the app and later deletes it. After the upgrade you pay only for use above the free allowances. Your listening data is not affected, because it is in Neon.
 
