@@ -4,16 +4,15 @@
 
 {% macro art(item, kind, cls="") -%}
   {%- if item.image_url -%}
-    <img class="art {{ cls }}" src="{{ item.image_url }}" alt="" loading="lazy" decoding="async">
+    <img class="art {{ cls }}" src="{{ (item.image_large_url or item.image_url) if cls else item.image_url }}" alt="" {% if cls %}width="220" height="220" fetchpriority="high"{% else %}width="46" height="46" loading="lazy"{% endif %} decoding="async">
   {%- else -%}
-    <span class="art tile tile-{{ item.id % 6 }} {{ cls }}" aria-hidden="true">{{ item.name[0] | upper }}</span>
+    <span class="art tile {{ cls }}" aria-hidden="true">{{ item.name[0] | upper }}</span>
   {%- endif -%}
 {%- endmacro %}
 
 {% macro logo() %}<svg class="tally" viewBox="0 0 34 28" aria-hidden="true"><path class="s" d="M6 4v20M13 4v20M20 4v20M27 4v20"/><path class="x" d="M2 20 32 8"/></svg>{% endmacro %}
 
-{# A ranked list. The rule under each row doubles as a bar: its bright part is the row's share
-   of the first place. #}
+{# A ranked list. The thin bar under each name is the row's share of the first place. #}
 {% macro ledger(rows, kind, metric, best=None, ranked=True, show_artist=True) %}
 {% set field = "streams" if metric == "streams" else "ms" %}
 {% set peak = (best or rows[0])[field] or 1 %}
@@ -23,12 +22,12 @@
     <a href="/{{ kind }}/{{ r.id }}">
       {% if ranked %}<span class="rank">{{ r.rank }}</span>{% endif %}
       {{ art(r, kind) }}
-      <span class="who">{{ name(r.name) }}{% if r.artist and show_artist %}{{ name(r.artist, "sub") }}{% endif %}</span>
+      <span class="who">{{ name(r.name) }}{% if r.artist and show_artist %}{{ name(r.artist, "sub") }}{% endif %}
+        <span class="share"><i style="width:{{ (100 * r[field] / peak) | round(2) }}%"></i></span></span>
       <span class="amount">
         {% if metric == "streams" %}<b>{{ r.streams | number }}</b><small>{{ r.minutes | number }} min</small>
         {% else %}<b>{{ r.minutes | number }}</b><small>{{ plural(r.streams, "stream") }}</small>{% endif %}
       </span>
-      <span class="rule"><i style="width:{{ (100 * r[field] / peak) | round(2) }}%"></i></span>
     </a>
   </li>
   {% endfor %}
@@ -36,13 +35,14 @@
 {% endmacro %}
 
 {% macro filters(f, path) %}
+{% set short = {"4w": "4W", "6m": "6M", "1y": "1Y", "all": "All"} %}
 <nav class="filters" aria-label="Filters">
   <div class="seg" role="group" aria-label="Time range">
     {% for key, label in f.ranges.items() if key != "custom" %}
-    <a href="{{ path }}{{ f.query(range=key) }}" {% if f.period.key == key %}aria-current="true"{% endif %}>{{ label }}</a>
+    <a href="{{ path }}{{ f.query(range=key) }}" aria-label="{{ label }}" {% if f.period.key == key %}aria-current="true"{% endif %}>{{ short[key] }}</a>
     {% endfor %}
-    <button type="button" data-toggle="custom-range" aria-expanded="{{ 'true' if f.period.key == 'custom' or f.problem else 'false' }}"
-      {% if f.period.key == "custom" %}aria-current="true"{% endif %}>Custom</button>
+    <button type="button" data-toggle="custom-range" aria-label="Custom dates" aria-expanded="{{ 'true' if f.period.key == 'custom' or f.problem else 'false' }}"
+      {% if f.period.key == "custom" %}aria-current="true"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 11h16M8 3v5M16 3v5"/></svg></button>
   </div>
   <div class="seg" role="group" aria-label="Rank by">
     <a href="{{ path }}{{ f.query(by='streams') }}" {% if f.metric == "streams" %}aria-current="true"{% endif %}>Streams</a>
