@@ -3,6 +3,9 @@ import os
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+
 LOCAL_TZ_NAME = "Asia/Jerusalem"
 LOCAL_TZ = ZoneInfo(LOCAL_TZ_NAME)
 MIN_STREAM_MS = 30_000  # keep in step with plays.is_stream in the schema
@@ -41,6 +44,12 @@ class Settings:
             for name in ("token_key", "spotify_client_id", "spotify_client_secret"):
                 if not getattr(self, name):
                     raise RuntimeError(f"{name.upper()} is not set")
+        try:
+            valid = bool(conninfo_to_dict(self.database_url).get("host"))
+        except psycopg.ProgrammingError:
+            valid = False
+        if not valid:  # raised outside the handler: psycopg's own message can quote the password
+            raise RuntimeError("DATABASE_URL is not a valid PostgreSQL connection string")
 
 
 def load_settings() -> Settings:

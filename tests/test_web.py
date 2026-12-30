@@ -1,4 +1,5 @@
 import re
+import traceback
 from dataclasses import replace
 
 import httpx
@@ -117,6 +118,15 @@ def test_dev_login_is_off_by_default_and_impossible_in_production(make_client):
         replace(SETTINGS, base_url="http://localhost:8000").validate()
     with pytest.raises(RuntimeError, match="SESSION_SECRET"):
         Settings(database_url="", dev_login=True).validate()
+
+
+@pytest.mark.parametrize("url", ["", "s3cret", "psql 'postgresql://u:s3cret@h/db'",
+                                 "'postgresql://u:s3cret@h/db'", "postgresql://u:s3cret x@h/db"])
+def test_bad_connection_string_is_refused_without_quoting_it(url):
+    with pytest.raises(RuntimeError, match="DATABASE_URL") as caught:
+        replace(SETTINGS, database_url=url).validate()
+    shown = "".join(traceback.format_exception(caught.value))
+    assert "s3cret" not in shown
 
 
 def test_production_cookie_flags(make_client):
