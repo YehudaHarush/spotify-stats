@@ -255,3 +255,30 @@ def test_milestone_card_leads_to_the_milestone_and_then_goes(page, conn):
     page.wait_for_selector("text=What you played")
     assert page.evaluate("document.documentElement.scrollWidth") == 390
     assert page.problems == []
+
+
+def test_back_skips_filters_and_returns_to_the_same_place_without_a_fade(page, conn):
+    today = datetime.now(LOCAL_TZ).date()
+    run_import(conn, [as_file([play(f"{today - timedelta(days=1 + i % 9)}T10:{i:02d}:00Z", title=f"Song {i}",
+                                    artist=f"Artist {i % 9}") for i in range(40)])])
+    page.app.state.cache.clear()
+    page.goto("/rhythm?range=all")
+    page.evaluate("scrollTo(0, 60)")
+    page.click(".more")
+    page.wait_for_selector("#milestones")
+    page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+    place = page.evaluate("scrollY")
+    assert place > 200
+    for label in ("Artists", "Tracks", "Artists"):
+        page.click(f"#milestones .seg a >> text={label}")
+        page.wait_for_selector(f"#milestones .seg [aria-current] >> text={label}")
+    assert page.evaluate("scrollY") > 200 and page.url.endswith("/records?kind=artist")
+    page.evaluate("""() => { window.fades = 0; const real = Element.prototype.animate;
+        Element.prototype.animate = function (...a) { window.fades++; return real.apply(this, a); }; }""")
+    page.go_back()  # one step, not one for each tap
+    page.wait_for_selector("h1 >> text=Rhythm")
+    page.wait_for_function("() => scrollY === 60")
+    assert page.evaluate("[window.fades, history.scrollRestoration]") == [0, "auto"]
+    page.go_forward()
+    page.wait_for_selector("#milestones .seg [aria-current] >> text=Artists")
+    assert page.problems == []

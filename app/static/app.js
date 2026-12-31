@@ -118,9 +118,12 @@ async function go(target, { push = true, scroll = 0, fresh = false } = {}) {
   const url = withView(new URL(target, location.href));
   const key = keyOf(url), mine = ++turn;
   const stay = url.pathname === location.pathname && push; // a filter on the same page
-  if (push) {
+  if (stay) {
+    // Not a step in the history: swiping back leaves the page instead of undoing each filter.
+    history.replaceState(history.state, "", key);
+  } else if (push) {
     history.replaceState({ ...history.state, y: scrollY }, "");
-    if (key !== keyOf(location)) history.pushState({ y: 0 }, "", key);
+    history.pushState({ y: 0 }, "", key);
   }
   hideTip();
   remember(url);
@@ -130,7 +133,7 @@ async function go(target, { push = true, scroll = 0, fresh = false } = {}) {
   const old = fresh ? null : await saved(key);
   if (mine !== turn) return;
   if (old) {
-    show(old.html);
+    show(old.html, { animate: push }); // going back, the swipe is the animation
     place();
     if (Date.now() - old.at < FRESH_MS) return;
   }
@@ -227,7 +230,8 @@ document.addEventListener("submit", async (event) => {
   }
 });
 
-history.scrollRestoration = "manual";
+// Scroll restoration stays on "auto". With "manual", iOS shows an empty screen under the finger
+// during a back swipe whenever the two pages are scrolled differently.
 addEventListener("popstate", (event) => go(location.href, { push: false, scroll: event.state?.y ?? 0 }));
 
 // --- chart tooltips ---------------------------------------------------------------------------
