@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys Tally to Google Cloud Run with an hourly Cloud Scheduler job.
+# Deploys Tally to Google Cloud Run with an hourly sync and a weekly backup in Cloud Scheduler.
 # Use it for the first setup and for every later release: steps that are done are skipped.
 # Secrets are typed at a hidden prompt and go straight to Secret Manager.
 #
@@ -17,6 +17,7 @@ PROJECT_NUMBER="$(gc projects describe "$PROJECT_ID" --format='value(projectNumb
 BASE_URL="https://${SERVICE}-${PROJECT_NUMBER}.${REGION}.run.app"
 RUN_SA="${SERVICE}-run@${PROJECT_ID}.iam.gserviceaccount.com"
 SCHEDULER_SA="${SERVICE}-scheduler@${PROJECT_ID}.iam.gserviceaccount.com"
+BACKUP_BUCKET="${PROJECT_ID}-tally-backups"
 BUILD_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
 echo "Project:      $PROJECT_ID"
@@ -26,7 +27,8 @@ echo
 
 echo "== Services and accounts"
 gc services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
-  secretmanager.googleapis.com cloudscheduler.googleapis.com compute.googleapis.com
+  secretmanager.googleapis.com cloudscheduler.googleapis.com compute.googleapis.com \
+  storage.googleapis.com
 for name in run scheduler; do
   email="${SERVICE}-${name}@${PROJECT_ID}.iam.gserviceaccount.com"
   gc iam service-accounts describe "$email" >/dev/null 2>&1 ||
@@ -91,8 +93,20 @@ secrets="SESSION_SECRET=tally-session-secret:latest,TOKEN_KEY=tally-token-key:la
 secrets+=",DATABASE_URL=tally-database-url:latest,SPOTIFY_CLIENT_SECRET=tally-spotify-secret:latest"
 if has_secret tally-healthcheck-url; then secrets+=",HEALTHCHECK_URL=tally-healthcheck-url:latest"; fi
 
+echo "== Backup storage"
+# Private, and the app may only add files: it can neither read, change nor delete a backup.
+lifecycle="$(mktemp)"
+echo '{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 365}}]}' >"$lifecycle"
+gc storage buckets describe "gs://$BACKUP_BUCKET" >/dev/null 2>&1 ||
+  gc storage buckets create "gs://$BACKUP_BUCKET" --location="$REGION" \
+    --uniform-bucket-level-access --public-access-prevention
+gc storage buckets update "gs://$BACKUP_BUCKET" --lifecycle-file="$lifecycle" >/dev/null
+rm -f "$lifecycle"
+gc storage buckets add-iam-policy-binding "gs://$BACKUP_BUCKET" --member="serviceAccount:$RUN_SA" \
+  --role=roles/storage.objectCreator >/dev/null
+
 echo "== Release"
-settings="BASE_URL=$BASE_URL,SCHEDULER_SERVICE_ACCOUNT=$SCHEDULER_SA"
+settings="BASE_URL=$BASE_URL,BACKUP_BUCKET=$BACKUP_BUCKET,SCHEDULER_SERVICE_ACCOUNT=$SCHEDULER_SA"
 service_json="$(gc run services describe "$SERVICE" --region="$REGION" --format=json 2>/dev/null || true)"
 current_client_id="$(python3 -c '
 import json, sys
@@ -126,12 +140,18 @@ gc run deploy "$SERVICE" --source=. --region="$REGION" --service-account="$RUN_S
   --timeout=300 --set-secrets="$secrets" --update-env-vars="$settings" ||
   { show_logs; echo "The release failed. The lines above say why." >&2; exit 1; }
 
-echo "== Hourly job"
-action=create
-gc scheduler jobs describe tally-sync --location="$REGION" >/dev/null 2>&1 && action=update
-gc scheduler jobs "$action" http tally-sync --location="$REGION" --schedule="7 * * * *" \
-  --time-zone=Etc/UTC --uri="$BASE_URL/internal/sync" --http-method=POST --attempt-deadline=180s \
-  --oidc-service-account-email="$SCHEDULER_SA" --oidc-token-audience="$BASE_URL" >/dev/null
+echo "== Scheduled jobs"
+schedule() { # name, path, cron, time zone, longest run, retries
+  local action=create
+  gc scheduler jobs describe "$1" --location="$REGION" >/dev/null 2>&1 && action=update
+  gc scheduler jobs "$action" http "$1" --location="$REGION" --schedule="$3" --time-zone="$4" \
+    --uri="$BASE_URL$2" --http-method=POST --attempt-deadline="$5" --max-retry-attempts="$6" \
+    --oidc-service-account-email="$SCHEDULER_SA" --oidc-token-audience="$BASE_URL" >/dev/null
+}
+schedule tally-sync /internal/sync "7 * * * *" Etc/UTC 180s 0
+schedule tally-backup /internal/backup "20 4 * * 0" Asia/Jerusalem 300s 3
+gc scheduler jobs run tally-backup --location="$REGION" >/dev/null
+echo "Started a first backup. In a minute, the Status page shows whether it worked."
 
 echo
 echo "Done: $BASE_URL"
