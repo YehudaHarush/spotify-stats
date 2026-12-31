@@ -133,16 +133,22 @@ async function go(target, { push = true, scroll = 0, fresh = false } = {}) {
   const old = fresh ? null : await saved(key);
   if (mine !== turn) return;
   if (old) {
-    show(old.html, { animate: push }); // going back, the swipe is the animation
+    show(old.html, { animate: push && !stay }); // going back, the swipe is the animation
     place();
     if (Date.now() - old.at < FRESH_MS) return;
   }
-  const wait = old ? 0 : setTimeout(() => { if (mine === turn) skeleton(); }, 120);
+  const wait = old ? 0 : setTimeout(() => {
+    if (mine !== turn) return;
+    // A filter keeps the page and the place on screen until the new numbers are here.
+    if (stay && !main().matches(".skeleton, .failed")) main().classList.add("waiting"); else skeleton();
+  }, 120);
   try {
     const html = await load(key);
     clearTimeout(wait);
-    if (mine !== turn || html === shown) return;
-    show(html, { animate: !old });
+    if (mine !== turn) return;
+    main().classList.remove("waiting");
+    if (html === shown) return;
+    show(html, { animate: !old && !stay });
     if (!old) { place(); main().focus({ preventScroll: true }); }
   } catch (error) {
     clearTimeout(wait);
@@ -198,7 +204,7 @@ document.addEventListener("click", (event) => {
 // The finger is down: start loading tabs and filters before it is up.
 document.addEventListener("pointerdown", async (event) => {
   const link = appLink(event);
-  if (!link?.closest(".tabs, .filters, .kinds")) return;
+  if (!link?.closest(".tabs, .seg, .kinds")) return;
   const key = keyOf(withView(new URL(link.href)));
   if (!memory.has(key)) load(key).catch(() => {});
 }, { passive: true });
