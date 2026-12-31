@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import psycopg
 
-from . import account, alerts, reconcile
+from . import account, alerts, backup, reconcile
 from .catalog import TrackMeta, name_key, upsert_tracks
 from .config import Settings
 from .spotify import SpotifyClient, SpotifyError
@@ -213,7 +213,8 @@ def run_sync(conn: psycopg.Connection, settings: Settings, client: SpotifyClient
             problem = ("Possible gap: all 50 plays in the last sync were new, so older ones may be "
                        "missing. Importing a newer Spotify export fills the gap.")
         else:
-            problem = _expiry_notice(conn, now or datetime.now(timezone.utc))
+            at = now or datetime.now(timezone.utc)
+            problem = _expiry_notice(conn, at) or backup.missed_notice(conn, settings, at)
     alerts.ping(settings.healthcheck_url, problem, alert_http)
     log.info("Sync %s: fetched=%s new=%s gap=%s", "ok" if result.ok else "failed",
              result.fetched, result.new, bool(result.gap))

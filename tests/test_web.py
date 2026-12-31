@@ -13,6 +13,7 @@ from app.web import nice_max
 
 from .conftest import TEST_URL, as_file, play, utc
 from .fake_spotify import SETTINGS, FakeSpotify, api_item, api_items
+from .test_backup import FakeStorage
 
 ORIGIN = {"Origin": SETTINGS.base_url}
 SCHEDULER = SETTINGS.scheduler_service_account
@@ -27,14 +28,15 @@ def fake():
 def make_client(conn, fake):
     clients = []
 
-    def make(claims=None, **changes):
+    def make(claims=None, http=None, **changes):
         def verify(token, audience):
             assert audience == SETTINGS.base_url
             if token != "good":
                 raise ValueError("bad signature")
             return claims or {"email": SCHEDULER, "email_verified": True}
         settings = replace(SETTINGS, database_url=TEST_URL, **changes)
-        client = TestClient(create_app(settings, fake.client, verify, fake.http),
+        client = TestClient(create_app(settings, fake.client, verify, http or fake.http,
+                                       lambda: "storage-token"),
                             base_url=SETTINGS.base_url, follow_redirects=False)
         client.__enter__()
         clients.append(client)
@@ -60,7 +62,7 @@ def test_everything_is_closed_without_a_login(make_client, path):
     assert (response.status_code, response.headers["location"]) == (303, "/login")
 
 
-@pytest.mark.parametrize("path", ["/import", "/sync", "/disconnect"])
+@pytest.mark.parametrize("path", ["/import", "/sync", "/backup", "/disconnect"])
 def test_actions_need_a_login_and_a_same_site_request(make_client, path):
     client = make_client()
     assert client.post(path, headers=ORIGIN).status_code == 401
@@ -156,7 +158,8 @@ def test_scheduled_sync(make_client, fake):
                                     {"email": SCHEDULER}, {"email": SCHEDULER, "email_verified": False}])
 def test_only_the_scheduler_account_may_trigger_the_sync(make_client, claims):
     client = make_client(claims)
-    assert client.post("/internal/sync", headers={"Authorization": "Bearer good"}).status_code == 403
+    for path in ("/internal/sync", "/internal/backup"):
+        assert client.post(path, headers={"Authorization": "Bearer good"}).status_code == 403
 
 
 def test_scheduled_sync_is_closed_when_not_configured(make_client):
@@ -214,6 +217,25 @@ def test_art_is_proxied_only_from_spotify_hosts(make_client, conn, fake):
         conn.execute("UPDATE albums SET cover_large_url = %s", (url,))
         assert client.get("/art/track/1").status_code == 404
     assert len(fake.requests) == before
+
+
+def test_backup_by_button_and_by_scheduler(make_client, conn):
+    client = make_client()
+    log_in(client)
+    assert "Weekly backup" not in client.get("/status").text  # hidden until it is set up
+    storage = FakeStorage()
+    client = make_client(backup_bucket="my-backups", http=storage.http)
+    log_in(client)
+    assert "No backup yet" in client.get("/status").text
+    assert client.post("/backup", headers=ORIGIN).status_code == 303
+    page = client.get("/status").text
+    assert "Backup saved: 0 plays." in page and "Last backup:" in page
+    good = {"Authorization": "Bearer good"}
+    assert client.post("/internal/backup").status_code == 403
+    assert client.post("/internal/backup", headers=good).json() == {"ok": True, "plays": 0}
+    storage.status = 503
+    assert client.post("/internal/backup", headers=good).status_code == 500
+    assert "The last backup failed" in client.get("/").text
 
 
 def test_disconnect_button(make_client, conn, fake):

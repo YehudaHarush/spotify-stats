@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import account, db, stats
+from . import account, backup, db, stats
 from .cache import ResultCache
 from .config import Settings, load_settings
 from .importer import BadImport, run_import
@@ -25,7 +25,8 @@ from .web import HERE, VERSION, flash, hour_chart, month_chart, plural, render
 
 log = logging.getLogger("app")
 
-PUBLIC = {"/login", "/auth/start", "/auth/callback", "/auth/dev", "/internal/sync", "/sw.js"}
+INTERNAL = {"/internal/sync", "/internal/backup"}  # called by Cloud Scheduler, which proves who it is
+PUBLIC = INTERNAL | {"/login", "/auth/start", "/auth/callback", "/auth/dev", "/sw.js"}
 SESSION_DAYS = 30
 VIEW_COOKIE = "tally_view"  # the last time range and metric, written by app.js
 PAGE_SIZE = 50
@@ -52,7 +53,8 @@ def verify_google_token(token: str, audience: str) -> dict:
 
 def create_app(settings: Settings | None = None, client: SpotifyClient | None = None,
                verify_token: Callable[[str, str], dict] = verify_google_token,
-               outside_http: httpx.Client | None = None) -> FastAPI:
+               outside_http: httpx.Client | None = None,
+               storage_token: Callable[[], str] = backup.google_access_token) -> FastAPI:
     settings = settings or load_settings()
     settings.validate()
     client = client or SpotifyClient(settings)
@@ -77,11 +79,15 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
     def database():
         return app.state.pool.connection()
 
+    def all_problems(conn) -> list[str]:
+        saved = backup.status(conn, settings)["problem"]
+        return sync_status(conn)["problems"] + ([saved] if saved else [])
+
     def cached(key: tuple, compute: Callable) -> dict:
         """The data of one page, from memory when nothing has changed since it was read."""
         def read() -> dict:
             with database() as conn:
-                problems = cache.get(("problems",), lambda: sync_status(conn)["problems"])
+                problems = cache.get(("problems",), lambda: all_problems(conn))
                 return {"problems": problems, **compute(conn)}
         return cache.get(key, read)
 
@@ -97,7 +103,7 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
     async def guard(request: Request, call_next):
         path = request.url.path
         public = path in PUBLIC or path.startswith("/static/")
-        if (request.method not in ("GET", "HEAD") and path != "/internal/sync"
+        if (request.method not in ("GET", "HEAD") and path not in INTERNAL
                 and request.headers.get("origin") != settings.base_url):
             response = JSONResponse({"detail": "Cross-site request refused"}, 403)
         elif not public and not is_owner(request.session.get("user")):
@@ -301,12 +307,14 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
     def status_page(request: Request):
         with database() as conn:
             state = sync_status(conn)
+            saved = backup.status(conn, settings)
+            state["problems"] = all_problems(conn)
             imports = conn.execute(
                 "SELECT i.*, r.covered_from, r.covered_to FROM imports i LEFT JOIN LATERAL "
                 "(SELECT min(covered_from) AS covered_from, max(covered_to) AS covered_to "
                 " FROM import_ranges WHERE import_id = i.import_id) r ON true "
                 "ORDER BY import_id DESC LIMIT 5").fetchall()
-        return render(request, "status.html", nav="status", state=state, imports=imports, problems=[])
+        return render(request, "status.html", nav="status", state=state, backup=saved, imports=imports, problems=[])
 
     @app.post("/import")
     def import_history(request: Request, files: Annotated[list[UploadFile], File()]):
@@ -332,24 +340,43 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
               "ok" if result.ok else "bad")
         return RedirectResponse("/status", 303)
 
-    @app.post("/internal/sync")
-    def scheduled_sync(request: Request):
-        """Called by Cloud Scheduler with a Google-signed token of one specific service account."""
+    @app.post("/backup")
+    def backup_now(request: Request):
+        with database() as conn:
+            result = backup.run_backup(conn, settings, storage_token, outside_http)
+        flash(request, f"Backup saved: {plural(result.plays, 'play')}." if result.ok else result.error,
+              "ok" if result.ok else "bad")
+        return RedirectResponse("/status", 303)
+
+    def from_scheduler(request: Request) -> bool:
+        """Whether the request has a Google-signed token of the scheduler's own service account."""
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         if not settings.scheduler_service_account or scheme.lower() != "bearer":
-            return JSONResponse({"detail": "Forbidden"}, 403)
+            return False
         try:
             claims = verify_token(token, settings.base_url)
         except Exception as error:
             log.warning("Scheduler token refused (%s)", type(error).__name__)
-            return JSONResponse({"detail": "Forbidden"}, 403)
-        if (claims.get("email") != settings.scheduler_service_account
-                or claims.get("email_verified") is not True):
+            return False
+        return (claims.get("email") == settings.scheduler_service_account
+                and claims.get("email_verified") is True)
+
+    @app.post("/internal/sync")
+    def scheduled_sync(request: Request):
+        if not from_scheduler(request):
             return JSONResponse({"detail": "Forbidden"}, 403)
         with database() as conn:
             result = run_sync(conn, settings, client, "schedule", outside_http)
         return JSONResponse({"ok": result.ok, "new": result.new, "possible_gap": bool(result.gap)},
                             200 if result.ok else 500)
+
+    @app.post("/internal/backup")
+    def scheduled_backup(request: Request):
+        if not from_scheduler(request):
+            return JSONResponse({"detail": "Forbidden"}, 403)
+        with database() as conn:
+            result = backup.run_backup(conn, settings, storage_token, outside_http)
+        return JSONResponse({"ok": result.ok, "plays": result.plays}, 200 if result.ok else 500)
 
     @app.post("/disconnect")
     def disconnect(request: Request, delete_api_plays: Annotated[bool, Form()] = False):

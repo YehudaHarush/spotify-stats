@@ -22,6 +22,7 @@ class Settings:
     allowed_spotify_user_id: str = ""
     scheduler_service_account: str = ""
     healthcheck_url: str = ""
+    backup_bucket: str = ""
     dev_login: bool = False
 
     @property
@@ -64,5 +65,6 @@ def load_settings() -> Settings:
         allowed_spotify_user_id=env.get("ALLOWED_SPOTIFY_USER_ID", "").strip(),
         scheduler_service_account=env.get("SCHEDULER_SERVICE_ACCOUNT", "").strip(),
         healthcheck_url=env.get("HEALTHCHECK_URL", "").strip().rstrip("/"),
+        backup_bucket=env.get("BACKUP_BUCKET", "").strip(),
         dev_login=env.get("DEV_LOGIN", "") == "1",
     )

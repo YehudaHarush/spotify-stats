@@ -6,6 +6,7 @@ A private web app that counts what you play on Spotify. You import your full lis
 - Top lists by streams or minutes, for 4 weeks, 6 months, a year, all time or any dates
 - Listening by hour of day and by month
 - Share cards as PNG
+- A weekly backup outside the database
 - A status page and e-mail alerts when the sync fails or plays may be missing
 
 **Stack:** Python (FastAPI, Jinja), PostgreSQL, plain CSS and JavaScript. Hosted on Google Cloud Run with Cloud Scheduler, and Neon for the database.
@@ -46,7 +47,7 @@ This check e-mails you when the app reports a failure, and also when the app goe
 
 A [spend cap](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps) pauses the app when its estimated cost for the month passes the amount, and e-mails you. It is not instant, so a small overrun is possible and is charged. It covers only Cloud Run, which is the only part that visitors can use up. The app is also limited to one small server at a time. Kept busy day and night for a whole month, that server would cost about 65 USD, so the cap stops it long before that.
 
-New Google accounts start with a 90-day free trial, during which nothing is charged. **Before it ends, upgrade to a paid billing account** in the console. Otherwise Google stops the app and later deletes it. After the upgrade you pay only for use above the free allowances. Your listening data is not affected, because it is in Neon.
+New Google accounts start with a 90-day free trial, during which nothing is charged. **Before it ends, upgrade to a paid billing account** in the console. Otherwise Google stops the app and later deletes it. After the upgrade you pay only for use above the free allowances. The database is not affected, because it is in Neon, but the weekly backups are in this Google project and would be deleted with it.
 
 ### 5. Deploy
 
@@ -100,6 +101,36 @@ On an iPhone, open the app address in Safari, tap **Share**, then **Add to Home 
 - **To add the alert URL later**, run `./deploy/gcp.sh` again. It asks for every value that is still missing.
 - **Always use the address that the script printed.** Cloud Run may show a second address for the same service, and logging in does not work there.
 
+### Backups
+
+Every Sunday at 04:20 Israel time, the app copies its data to a private Cloud Storage bucket in your Google project, named `your-project-id-tally-backups`. `deploy/gcp.sh` creates the bucket and the weekly job, and starts a first backup. **Back up now** on the Status page makes an extra one.
+
+- Each backup is a ZIP with one CSV file per table, so you can also open it without this app.
+- Backups are deleted after a year. The app can add backups but cannot read, change or delete them.
+- The saved Spotify login is not included.
+- You get an e-mail when a backup fails, or when none has run for 8 days. This uses the Healthchecks.io alert.
+- Deleting synced plays in the app does not remove them from existing backups.
+
+To see or download backups, open [Cloud Storage](https://console.cloud.google.com/storage/browser) or use the commands below.
+
+**To restore**, create a new, empty Neon project and copy its connection string, as in step 2. Then run this in Cloud Shell, in the `spotify-stats` folder:
+
+```bash
+gcloud storage ls gs://your-project-id-tally-backups
+gcloud storage cp gs://your-project-id-tally-backups/tally-DATE.zip .
+python3 -m venv ~/tally-venv && ~/tally-venv/bin/pip install -q -r requirements.txt
+~/tally-venv/bin/python -m scripts.restore_backup tally-DATE.zip
+```
+
+The script asks for the new connection string, loads everything or nothing, and compares the row counts. It refuses a database that already has listening data. To move the app to the new database, save the string as a new version of the secret and release again:
+
+```bash
+read -rsp "New connection string: " url && printf '%s' "$url" | gcloud secrets versions add tally-database-url --data-file=- --project=your-project-id
+PROJECT_ID=your-project-id ./deploy/gcp.sh
+```
+
+Then log in and connect Spotify again.
+
 ### Costs
 
 Expected: zero to a few cents a month.
@@ -107,7 +138,8 @@ Expected: zero to a few cents a month.
 | Service | Free allowance (checked December 2026) | This app |
 |---|---|---|
 | Cloud Run | 180,000 vCPU-seconds, 2 million requests | One short run an hour, plus your visits |
-| Cloud Scheduler | 3 jobs per billing account | 1 job |
+| Cloud Scheduler | 3 jobs per billing account | 2 jobs |
+| Cloud Storage | None in this region. About 0.02 USD per GB a month | About 5 MB a backup for 234,000 plays, so about one cent a month after a full year |
 | Secret Manager | 6 active secret versions | 5 |
 | Artifact Registry | 0.5 GB | About 70 MB per release. Delete old images after several releases |
 | Neon | 1 GB storage, 100 CU-hours a month | About 90 MB for 234,000 plays, and roughly 15 CU-hours |
@@ -151,6 +183,7 @@ When an imported file covers a period, its rows replace the synced rows of that 
 - The refresh token is encrypted (Fernet) in the database, and its key is in Secret Manager. Access tokens are never saved.
 - The hourly endpoint accepts only a Google-signed token from the scheduler's own service account.
 - IP addresses and other details in the export are removed by your browser before upload. The server also ignores them.
+- Backups are in a private bucket that cannot be made public by mistake.
 - **Disconnect Spotify** on the Status page deletes the token and, if you choose, all synced plays.
 
 If you change the token key, connect Spotify again.
@@ -197,10 +230,11 @@ The tests wipe their database, so they refuse any database whose name does not e
 | `app/importer.py` | Reads export files |
 | `app/reconcile.py` | Decides which synced rows an export replaces |
 | `app/sync.py`, `app/spotify.py` | Hourly sync, artwork, Spotify client |
+| `app/backup.py`, `scripts/restore_backup.py` | Weekly backup, and how to load one |
 | `app/account.py` | Encrypted login and token refresh |
 | `app/stats.py` | All statistics, as SQL. The view `v_plays` is handy for your own queries |
 | `app/cache.py` | Query results kept in memory |
 | `app/main.py`, `app/web.py`, `app/templates/`, `app/static/` | Pages and access control |
-| `deploy/gcp.sh`, `deploy/connect_github.sh` | Setup, and the one-time link for releases from GitHub |
+| `deploy/gcp.sh`, `deploy/connect_github.sh` | Setup, scheduled jobs, and the one-time link for releases from GitHub |
 
 The bundled [Rubik](https://github.com/googlefonts/rubik) font (OFL) and [fflate](https://github.com/101arrowz/fflate) (MIT) keep their own licences, in `app/static`.

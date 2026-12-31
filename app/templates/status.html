@@ -24,6 +24,13 @@
   </tbody></table></details>{% endif %}
 </section>
 
+{% if backup.enabled %}<section class="panel">
+  <h2>Weekly backup</h2>
+  <p class="big">{% if backup.last_ok %}Last backup: {{ backup.last_ok.started_at | local_datetime }}{% else %}No backup yet{% endif %}</p>
+  <p class="note">{% if backup.last_ok %}{{ plural(backup.last_ok.plays, "play") }}, {{ (backup.last_ok.file_bytes / 1048576) | number(1) }} MB. {% endif %}Saved every Sunday in your private Google storage and kept for a year.</p>
+  <div class="actions"><form method="post" action="/backup"><button class="btn quiet">Back up now</button></form></div>
+</section>{% endif %}
+
 <section class="panel">
   <h2>Import history</h2>
   <p>Choose the ZIP from Spotify's “Extended streaming history” package, or the JSON files inside it. Importing the same file again is safe.</p>
@@ -45,7 +52,7 @@
   <h2>Account</h2>
   {% if connected %}
   <form method="post" action="/disconnect" class="stack" data-confirm="Disconnect Spotify? New plays will stop being added.">
-    <label class="check"><input type="checkbox" name="delete_api_plays" value="true"> Also delete the plays that came from the hourly sync</label>
+    <label class="check"><input type="checkbox" name="delete_api_plays" value="true"> Also delete the plays that came from the hourly sync{% if backup.enabled %} (saved backups keep them){% endif %}</label>
     <button class="btn quiet">Disconnect Spotify</button>
   </form>{% endif %}
   <form method="post" action="/logout"><button class="btn quiet">Log out</button></form>
