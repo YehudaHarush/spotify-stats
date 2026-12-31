@@ -282,3 +282,23 @@ def test_back_skips_filters_and_returns_to_the_same_place_without_a_fade(page, c
     page.go_forward()
     page.wait_for_selector("#milestones .seg [aria-current] >> text=Artists")
     assert page.problems == []
+
+
+def test_a_slow_filter_keeps_the_page_and_the_place(page, conn):
+    today = datetime.now(LOCAL_TZ).date()
+    run_import(conn, [as_file([play(f"{today - timedelta(days=1 + i % 9)}T10:{i:02d}:00Z", title=f"Song {i}",
+                                    artist=f"Artist {i % 9}") for i in range(40)])])
+    page.app.state.cache.clear()
+    page.goto("/records")
+    page.evaluate("scrollTo(0, 300)")
+    page.route("**/records?kind=artist", lambda route: (time.sleep(0.5), route.continue_()))
+    page.evaluate("""() => { window.seen = []; const look = () => {
+        seen.push([scrollY, !!document.querySelector('.skeleton')]); requestAnimationFrame(look); }; look(); }""")
+    page.click("#milestones .seg a >> text=Artists")
+    page.wait_for_selector("main.waiting")
+    page.wait_for_selector("#milestones .seg [aria-current] >> text=Artists")
+    assert page.locator("main.waiting").count() == 0
+    place = page.evaluate("seen[0][0]")
+    assert place > 200
+    assert page.evaluate("seen.every(([y, blank]) => y === seen[0][0] && !blank)")
+    assert page.problems == []
