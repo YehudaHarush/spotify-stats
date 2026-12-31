@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 # Parents before children, so that a restore meets the foreign keys.
 TABLES = ("artists", "albums", "tracks", "track_uris", "imports", "import_ranges", "sync_runs", "plays")
-NOT_SAVED = ("spotify_auth", "backup_runs", "schema_migrations")
+NOT_SAVED = ("spotify_auth", "backup_runs", "recap_views", "schema_migrations")
 FORMAT = 1
 OVERDUE = timedelta(days=8)
 UPLOAD_URL = "https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o"

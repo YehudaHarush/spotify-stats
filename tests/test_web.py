@@ -28,7 +28,7 @@ def fake():
 def make_client(conn, fake):
     clients = []
 
-    def make(claims=None, http=None, **changes):
+    def make(claims=None, http=None, clock=None, **changes):
         def verify(token, audience):
             assert audience == SETTINGS.base_url
             if token != "good":
@@ -36,7 +36,7 @@ def make_client(conn, fake):
             return claims or {"email": SCHEDULER, "email_verified": True}
         settings = replace(SETTINGS, database_url=TEST_URL, **changes)
         client = TestClient(create_app(settings, fake.client, verify, http or fake.http,
-                                       lambda: "storage-token"),
+                                       lambda: "storage-token", *([clock] if clock else [])),
                             base_url=SETTINGS.base_url, follow_redirects=False)
         client.__enter__()
         clients.append(client)

@@ -1,4 +1,14 @@
 {% extends "base.html" %}
+{% macro recap_row() %}
+{% set latest = recaps.latest %}
+<a class="recap-row{{ ' new' if recaps.is_new }}" href="/months">
+  {% if recaps.is_new and latest.image_url %}<img class="art" src="{{ latest.image_url }}" alt="" width="46" height="46">
+  {% else %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 11h16M8 3v5M16 3v5"/></svg>{% endif %}
+  <span>{% if recaps.is_new %}<b>{{ latest.month.strftime("%B") }} is ready</b><small>Open your monthly recap</small>
+    {% else %}<b>Monthly recaps</b><small>{% if latest %}Latest: {{ latest.month.strftime("%B %Y") }}{% else %}{{ recaps.current.strftime("%B") }} is ready on {{ recaps.ready.strftime("%b") }} 1{% endif %}</small>{% endif %}</span>
+  <span class="go" aria-hidden="true">›</span>
+</a>
+{% endmacro %}
 {% block main %}
 {% if not has_data %}
 <section class="empty">
@@ -7,6 +17,7 @@
   <a class="btn" href="/status">Import history</a>
 </section>
 {% else %}
+{% if recaps.is_new %}{{ recap_row() }}{% endif %}
 {{ m.filters(f, "/") }}
 <section class="hero">
   <p class="over">{{ f.period.label }}</p>
@@ -25,5 +36,6 @@
   {% endfor %}
 </div>
 {% else %}<p class="note">No plays in this period. Pick a longer one above.</p>{% endif %}
+{% if not recaps.is_new %}{{ recap_row() }}{% endif %}
 {% endif %}
 {% endblock %}

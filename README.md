@@ -5,6 +5,7 @@ A private web app that counts what you play on Spotify. You import your full lis
 - Pages for every track, artist and album: times streamed, minutes, hours, days, first and last play
 - Top lists by streams or minutes, for 4 weeks, 6 months, a year, all time or any dates
 - Listening by hour of day and by month
+- A recap of every finished month: a grid of months, a full-screen story and a share card
 - Share cards as PNG
 - A weekly backup outside the database
 - A status page and e-mail alerts when the sync fails or plays may be missing

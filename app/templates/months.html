@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Monthly recaps · Tally{% endblock %}
+{% block main %}
+<div class="years">
+  <h1 class="page"><span class="over">Monthly recaps</span>{{ year }}</h1>
+  <nav aria-label="Year">
+    {% for to, sign, label in ((older, "‹", "Previous year"), (newer, "›", "Next year")) %}
+    {% if to %}<a href="/months?year={{ to }}" aria-label="{{ label }}">{{ sign }}</a>{% else %}<span aria-hidden="true">{{ sign }}</span>{% endif %}
+    {% endfor %}
+  </nav>
+</div>
+<ul class="months" data-module="{{ asset('recap.js') }}">
+  {% for t in tiles %}
+  <li>
+    {% if t.state == "open" %}
+    <button class="month" data-month="{{ t.month.strftime('%Y-%m') }}" {% if t.is_new %}data-new{% endif %}>
+      {% if t.found.image_url %}<img class="pic" src="{{ t.found.image_url }}" alt="" width="300" height="300" loading="lazy" decoding="async">
+      {% else %}<span class="pic tile" aria-hidden="true">{{ t.found.album[0] | upper }}</span>{% endif %}
+      <span><b>{{ t.month.strftime("%B") }}</b><small>{% if t.is_new %}<em>New</em>{% else %}{{ plural(t.found.streams, "stream") }}{% endif %}</small></span>
+    </button>
+    {% else %}
+    <div class="month off{{ " ahead" if t.state == "ahead" }}">
+      <span class="pic">{% if t.state == "locked" %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></svg>{% endif %}</span>
+      <span><b>{{ t.month.strftime("%B") }}</b><small>{% if t.state == "locked" %}Ready on {{ ready.strftime("%b") }} 1{% elif t.state == "empty" %}No streams{% endif %}</small></span>
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+<p class="note" id="recap-note" role="status"></p>
+{% endblock %}

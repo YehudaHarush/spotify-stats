@@ -3,6 +3,7 @@ import hmac
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Annotated, Callable
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
@@ -15,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import account, backup, db, stats
+from . import account, backup, db, recap, stats
 from .cache import ResultCache
 from .config import Settings, load_settings
 from .importer import BadImport, run_import
@@ -54,7 +55,8 @@ def verify_google_token(token: str, audience: str) -> dict:
 def create_app(settings: Settings | None = None, client: SpotifyClient | None = None,
                verify_token: Callable[[str, str], dict] = verify_google_token,
                outside_http: httpx.Client | None = None,
-               storage_token: Callable[[], str] = backup.google_access_token) -> FastAPI:
+               storage_token: Callable[[], str] = backup.google_access_token,
+               clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> FastAPI:
     settings = settings or load_settings()
     settings.validate()
     client = client or SpotifyClient(settings)
@@ -213,13 +215,17 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
                 "key": tuple(keep.values()),
                 "query": lambda **change: "?" + urlencode({**keep, **change})}
 
+    def recap_months(conn) -> dict:
+        now = clock()
+        return cache.get(("months", recap.month_of(now)), lambda: recap.months(conn, now))
+
     @app.get("/")
     def home(request: Request):
         f = read_filters(request)
 
         def read(conn):
             seen = stats.overview(conn, f["metric"], f["period"])
-            return {"totals": seen["totals"],
+            return {"totals": seen["totals"], "recaps": recap_months(conn),
                     "tops": {plural_name: seen["tops"][kind] for plural_name, kind in KIND_OF.items()},
                     "has_data": bool(seen["totals"]["plays"]) or conn.execute(
                         "SELECT EXISTS (SELECT 1 FROM plays) AS x").fetchone()["x"]}
@@ -246,6 +252,33 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
         return render(request, "rhythm.html", nav="rhythm", f=f, **cached(("rhythm", *f["key"]), lambda conn: {
             "hours": hour_chart(stats.by_hour(conn, f["period"]), f["metric"]),
             "months": month_chart(stats.by_month(conn, f["period"]), f["metric"])}))
+
+    @app.get("/months")
+    def months(request: Request, year: int | None = None):
+        # The month is part of the key, so a recap opens at midnight and not when the cache expires.
+        return render(request, "months.html", **cached(
+            ("months page", recap.month_of(clock()), year), lambda conn: recap.year_grid(recap_months(conn), year)))
+
+    def finished_month(text: str):
+        month = recap.parse_month(text)
+        if not month or month >= recap.month_of(clock()):
+            raise HTTPException(404)
+        return month
+
+    @app.get("/months/{text}")
+    def month_story(text: str):
+        month = finished_month(text)
+        with database() as conn:
+            data = cache.get(("story", month), lambda: recap.story(conn, month))
+        if not data:
+            raise HTTPException(404)
+        return JSONResponse(data)
+
+    @app.post("/months/{text}/opened")
+    def month_opened(text: str):
+        with database() as conn:
+            recap.mark_opened(conn, finished_month(text))
+        return Response(status_code=204)
 
     @app.get("/search")
     def search(request: Request, q: str = ""):
