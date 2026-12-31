@@ -29,7 +29,7 @@ export async function drawCard(canvas, m) {
     return ctx.measureText(shown).width;
   };
   const letters = [...m.tracks, ...m.artists].map((r) => r.name).join("") + "0123456789 abc";
-  const [image] = await Promise.all([loadImage(m.albums[0].img),
+  const [image] = await Promise.all([loadImage(m.albums[0].art),
     ...[400, 500, 600].map((w) => document.fonts.load(`${w} 40px Rubik`, letters))]);
 
   ctx.fillStyle = color("--card");
@@ -54,12 +54,15 @@ export async function drawCard(canvas, m) {
   } else {
     ctx.fillStyle = color("--raised");
     ctx.beginPath(); ctx.roundRect(EDGE, top, art, art, 14); ctx.fill();
+    ctx.font = "600 220px Rubik, sans-serif";
+    const letter = [...m.albums[0].name][0].toUpperCase();
+    text(letter, EDGE + (art - ctx.measureText(letter).width) / 2, top + art / 2 + 78, 220, 600, color("--soft"));
   }
   const side = EDGE + art + 52, room = 1080 - EDGE - side;
   let big = 150;
   do { ctx.font = `600 ${big}px Rubik, sans-serif`; big -= 6; } while (ctx.measureText(num(m.streams)).width > room);
   text(num(m.streams), side - 5, top + 118, big, 600, color("--accent"));
-  text("streams", side, top + 176, 42, 400, color("--soft"));
+  text(m.streams === 1 ? "stream" : "streams", side, top + 176, 42, 400, color("--soft"));
   text(num(m.minutes), side, top + 312, 72, 600, color("--text"));
   text("minutes", side, top + 360, 36, 400, color("--soft"));
   text("Top album", side, top + 436, 28, 400, color("--soft"));

@@ -1,11 +1,11 @@
-// The full-screen story of one month. `openStory(month)` receives plain data and builds the screens.
+// The grid of months and the full-screen story of one month.
 import { drawCard } from "./recap-card.js";
 
 const esc = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const num = (value) => Math.round(value).toLocaleString("en-US");
 const name = (text, cls = "") => `<span class="nm ${cls}" dir="auto">${esc(text)}</span>`;
 const word = (count, one) => `${one}${count === 1 ? "" : "s"}`;
-const picture = (item, cls) => item.img ? `<img class="${cls}" src="${esc(item.img)}" alt="">`
+const picture = (item, cls) => item.img ? `<img class="${cls}" src="${esc(cls === "cover" ? item.big : item.img)}" alt="">`
   : `<span class="${cls} tile" aria-hidden="true">${esc([...item.name][0].toUpperCase())}</span>`;
 const hour = (h) => `${String(h % 24).padStart(2, "0")}:00`;
 
@@ -35,7 +35,7 @@ const slide = (title, body) => `<section class="slide"><h2>${title}</h2><div cla
 
 function screens(m) {
   const numbers = `<p class="huge">${num(m.streams)}<small>${word(m.streams, "stream")}</small></p>
-    <div class="pair"><p><b>${num(m.minutes)}</b>minutes</p><p><b>${num(m.trackCount)}</b>${word(m.trackCount, "song")}</p><p><b>${num(m.artistCount)}</b>${word(m.artistCount, "artist")}</p></div>`;
+    <div class="pair"><p><b>${num(m.minutes)}</b>minutes</p><p><b>${num(m.trackCount)}</b>${word(m.trackCount, "song")}</p><p><b>${num(m.artistCount)}</b>${word(m.artistCount, "artist")}</p></div>${m.since ? `<p class="mid">Counted since ${m.since}</p>` : ""}`;
   const list = [];
   const add = (html, tone = "") => list.push({ html, tone });
   if (m.sparse) { // too few plays for a story: everything on one screen
@@ -57,12 +57,31 @@ function screens(m) {
     <ol class="rest">${m.fresh.slice(0, 4).map((r, i) => `<li><span class="n">${i + 1}</span>${picture(r, "art")}${name(r.name)}<span class="count">${num(r.streams)}</span></li>`).join("")}</ol>`));
   if (m.prev?.streams) add(slide(`Compared with ${m.prev.name}`, `<div class="versus">${versus("Streams", m.streams, m.prev.streams, m)}${versus("Minutes", m.minutes, m.prev.minutes, m)}${versus("Artists", m.artistCount, m.prev.artistCount, m)}</div>`));
   add(`<section class="slide final"><div class="hold"><canvas width="1080" height="1920" role="img" aria-label="Share card for ${m.name} ${m.year}"></canvas></div>
-    <div><p class="actions"><button class="btn" data-share>Share</button><button class="btn quiet" data-save>Download</button></p><p class="note" role="status"></p></div></section>`);
+    <div><p class="actions"><button class="btn" data-share hidden>Share</button><button class="btn quiet" data-save disabled>Download</button></p><p class="note" role="status"></p></div></section>`);
   return list;
 }
 
-// `deliver(how, canvas, note)` does the sharing, so a page can decide what is possible.
-export function openStory(month, deliver) {
+// The PNG is made before the first tap: phones allow sharing only right after one.
+async function prepareCard(root, month) {
+  const canvas = root.querySelector("canvas"), note = root.querySelector(".note");
+  await drawCard(canvas, month);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  const file = new File([blob], `Tally ${month.name} ${month.year}.png`, { type: "image/png" });
+  const save = root.querySelector("[data-save]"), share = root.querySelector("[data-share]");
+  save.disabled = false;
+  save.addEventListener("click", () => {
+    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: file.name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  });
+  if (!navigator.canShare?.({ files: [file] })) return;
+  share.hidden = false;
+  share.addEventListener("click", () => navigator.share({ files: [file] }).catch((error) => {
+    if (error.name !== "AbortError") note.textContent = "Sharing did not work. Download the image instead.";
+  }));
+}
+
+function openStory(month) {
   const list = screens(month), box = document.createElement("dialog");
   box.className = "story";
   box.setAttribute("aria-label", `${month.name} ${month.year}`);
@@ -81,13 +100,7 @@ export function openStory(month, deliver) {
     stage.dataset.tone = list[at].tone;
     screen.innerHTML = list[at].html;
     steps.forEach((s, i) => s.classList.toggle("on", i <= at));
-    const canvas = screen.querySelector("canvas");
-    if (canvas) {
-      drawCard(canvas, month);
-      const note = screen.querySelector(".note");
-      screen.querySelector("[data-share]").addEventListener("click", () => deliver("share", canvas, note));
-      screen.querySelector("[data-save]").addEventListener("click", () => deliver("save", canvas, note));
-    }
+    if (screen.querySelector("canvas")) prepareCard(screen, month);
   };
   // Tap the right side for the next screen and the left side to go back. Swipe down to close.
   let from = null, swiped = false;
@@ -114,4 +127,40 @@ export function openStory(month, deliver) {
   show(0);
   box.showModal();
   return box;
+}
+
+export default function start(grid, refresh, forget) {
+  const note = document.getElementById("recap-note");
+  let busy = false;
+  grid.addEventListener("click", async (event) => {
+    const tile = event.target.closest("[data-month]");
+    if (!tile || busy) return;
+    busy = true;
+    note.textContent = "";
+    try {
+      const address = `/months/${tile.dataset.month}`, response = await fetch(address);
+      if (response.redirected) return location.reload(); // logged out
+      if (!response.ok) throw new Error(response.status);
+      const box = openStory(await response.json());
+      // Opening it once is enough: "New" and the card on Home go away.
+      const opened = "new" in tile.dataset
+        ? fetch(`${address}/opened`, { method: "POST" }).then((r) => r.ok && forget()).catch(() => {}) : null;
+      // The story gets its own step in the history, so going back returns to the grid.
+      history.replaceState({ ...history.state, y: scrollY }, "");
+      history.pushState({ y: scrollY }, "");
+      let wentBack = false;
+      const leave = () => { wentBack = true; box.close(); };
+      addEventListener("popstate", leave, { once: true });
+      box.addEventListener("close", async () => {
+        removeEventListener("popstate", leave);
+        await opened;
+        if (!wentBack) history.back();
+        else if (opened) refresh(location.href);
+      });
+    } catch {
+      note.textContent = "The recap could not be loaded. Check the connection and try again.";
+    } finally {
+      busy = false;
+    }
+  });
 }

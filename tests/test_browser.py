@@ -7,9 +7,11 @@ import threading
 import time
 import zipfile
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pytest
 
+from app.config import LOCAL_TZ
 from app.importer import run_import
 from app.main import create_app
 
@@ -191,3 +193,40 @@ def test_expired_login_never_leaves_the_old_page_on_screen(page, conn):
     page.context.clear_cookies(name="tally")
     page.goto("/?range=all")
     page.wait_for_selector("text=Log in with Spotify")
+
+
+def test_month_story_opens_once_as_new_and_makes_a_card(page, conn):
+    today = datetime.now(LOCAL_TZ).date().replace(day=1)
+    last = (today - timedelta(days=1)).replace(day=1)
+    run_import(conn, [as_file([
+        play(f"{last - timedelta(days=20)}T10:00:00Z", title="Earlier", artist="Earlier", album="Earlier"),
+        *(play(f"{last:%Y-%m}-{1 + i % 25:02d}T{8 + i % 9:02d}:{i:02d}:00Z", title=f"שיר {i % 7}",
+               artist=f"Artist {i % 6}", album=f"Album {i % 6}") for i in range(40))])])
+    page.app.state.cache.clear()
+    page.goto("/?range=all")
+    page.click(".recap-row.new")
+    page.click(".month:has(em)")
+    for title in ("Your month in music", "In total", "Top tracks", "Top artists", "Top albums", "Busiest day",
+                  "Peak hour", "New artists", "Compared with"):
+        page.wait_for_selector(f".slide h2 >> text={title}")
+        assert page.evaluate("(e => e.scrollHeight <= e.clientHeight)(document.querySelector('.slide .body'))"), title
+        page.mouse.click(300, 400)
+    page.wait_for_selector("canvas[data-ready]")
+    with page.expect_download() as download:
+        page.click("text=Download")
+    image = Image.open(download.value.path())
+    assert (image.format, image.size) == ("PNG", (1080, 1920))
+    page.mouse.click(40, 400)
+    page.wait_for_selector(".slide h2 >> text=Compared with")
+    page.click(".shut")
+    page.wait_for_selector(".month em", state="detached")
+    assert page.locator("dialog").count() == 0 and page.url.endswith("/months")
+
+    page.click(".month[data-month]")  # the back button closes the story and stays on the grid
+    page.wait_for_selector("dialog")
+    page.go_back()
+    page.wait_for_selector("dialog", state="detached")
+    assert page.url.endswith("/months")
+    page.go_back()
+    page.wait_for_selector(".three ~ .recap-row:not(.new)")
+    assert page.problems == []

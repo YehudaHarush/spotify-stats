@@ -2,7 +2,7 @@
 // Every address still works as a normal page, so nothing here is required to read the numbers.
 const version = document.documentElement.dataset.version;
 const PAGES = `pages-${version}`;
-const APP_PATH = /^\/($|(top|rhythm|search|status|track|artist|album|share)\b)/;
+const APP_PATH = /^\/($|(top|rhythm|search|status|track|artist|album|share|months)\b)/;
 const FILTERED = /^\/($|top\/|rhythm$)/;
 const FRESH_MS = 15000;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -165,7 +165,7 @@ function start(root) {
     import(element.dataset.module).then((module) => module.default(element, (to) => {
       for (const entry of memory.values()) entry.at = 0; // the data has changed
       go(to, { fresh: true });
-    }));
+    }, forget));
   }
   if (matchMedia("(pointer: fine)").matches) root.querySelector("[autofocus]")?.focus();
 }

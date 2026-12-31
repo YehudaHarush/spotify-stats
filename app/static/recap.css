@@ -4,16 +4,18 @@
 .recap-row .go { color: var(--soft); font-size: 1.4rem; }
 .recap-row.new { background: var(--accent); color: var(--accent-ink); } .recap-row.new small, .recap-row.new .go { color: inherit; }
 .recap-row svg { width: 46px; height: 46px; padding: 11px; border-radius: 10px; background: var(--raised); fill: none; stroke: var(--soft); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.recap-row.new svg { background: none; stroke: currentColor; }
 
 .years { display: flex; align-items: center; justify-content: space-between; }
-.years div { display: flex; gap: 8px; }
-.years button { width: 44px; height: 44px; border: 0; border-radius: 22px; background: var(--card); color: var(--text); font: 400 1.5rem/1 Rubik, sans-serif; cursor: pointer; } .years button:disabled { opacity: .35; cursor: default; }
+.years .over { display: block; font-size: .95rem; font-weight: 400; letter-spacing: 0; margin-bottom: 4px; }
+.years nav { display: flex; gap: 8px; }
+.years nav > * { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 22px; background: var(--card); color: var(--text); font: 400 1.5rem/1 Rubik, sans-serif; cursor: pointer; } .years nav > * { text-decoration: none; } .years span[aria-hidden] { opacity: .35; }
 .months { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 14px; }
-.month { display: grid; gap: 7px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.month { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .month .pic { display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 4px; object-fit: contain; background: var(--card); color: var(--soft); }
 .month .pic svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.month b { display: flex; align-items: center; justify-content: space-between; font-weight: 600; line-height: 1.2; }
-.month em { font: 600 .75rem/1 Rubik, sans-serif; padding: 4px 7px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); }
+.month b { display: block; font-weight: 600; line-height: 1.2; }
+.month em { display: inline-block; margin-top: 3px; font: 600 .75rem/1 Rubik, sans-serif; padding: 4px 7px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); }
 .month small { display: block; color: var(--soft); font-size: .8125rem; line-height: 1.3; }
 .month.off { cursor: default; } .month.off b { color: var(--soft); } .month.ahead { opacity: .4; }
 .month:not(.off):active { opacity: .6; }
@@ -40,6 +42,7 @@
 .slide .quiet { color: var(--soft); } .slide .green { color: var(--accent); }
 .stage[data-tone=deep] .quiet { color: #b6cfc0; }
 .cover { display: block; width: min(100%, 44vh); aspect-ratio: 1; border-radius: 8px; object-fit: contain; background: var(--card); }
+.cover.tile { display: grid; font-size: 5rem; background: var(--raised); } .month .tile { font-size: 2rem; }
 .pair { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 12px; padding-top: 18px; border-top: 2px solid currentColor; }
 .pair b { display: block; font-size: 1.7rem; font-weight: 600; line-height: 1.15; letter-spacing: -.02em; }
 
