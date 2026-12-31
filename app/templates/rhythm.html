@@ -2,6 +2,15 @@
 {% block title %}Rhythm · Tally{% endblock %}
 {% block main %}
 <h1 class="page">Rhythm</h1>
+{% if daily %}
+<section>
+  <div class="duo">
+    <a class="stat on" href="/records"><small>Current streak</small><b>{{ daily.current.days if daily.current else 0 }} <i>{{ "day" if daily.current and daily.current.days == 1 else "days" }}</i></b><small>Longest: {{ plural(daily.longest.days, "day") }}</small></a>
+    <a class="stat" href="/days/{{ daily.busiest.day }}"><small>Busiest day</small><b>{{ daily.busiest.streams | number }} <i>{{ "stream" if daily.busiest.streams == 1 else "streams" }}</i></b><small>{{ daily.busiest.day | day_text }}</small></a>
+  </div>
+  <a class="more" href="/records">All records<span aria-hidden="true">›</span></a>
+</section>
+{% endif %}
 {{ m.filters(f, "/rhythm") }}
 {% if months %}
 {% set unit = "Streams" if f.metric == "streams" else "Minutes" %}

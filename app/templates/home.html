@@ -17,7 +17,12 @@
   <a class="btn" href="/status">Import history</a>
 </section>
 {% else %}
-{% if recaps.is_new %}{{ recap_row() }}{% endif %}
+{% if recaps.is_new %}{{ recap_row() }}{% elif milestone %}
+<a class="recap-row new" href="/records?kind={{ milestone.kind }}&amp;new={{ milestone.play_id }}">
+  {{ m.art(milestone, milestone.kind) }}
+  <span><b>{{ milestone.level | number }} streams</b><small>{{ m.name(milestone.name) }}</small></span>
+  <span class="go" aria-hidden="true">›</span>
+</a>{% endif %}
 {{ m.filters(f, "/") }}
 <section class="hero">
   <p class="over">{{ f.period.label }}</p>

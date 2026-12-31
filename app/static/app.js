@@ -2,7 +2,7 @@
 // Every address still works as a normal page, so nothing here is required to read the numbers.
 const version = document.documentElement.dataset.version;
 const PAGES = `pages-${version}`;
-const APP_PATH = /^\/($|(top|rhythm|search|status|track|artist|album|share|months)\b)/;
+const APP_PATH = /^\/($|(top|rhythm|search|status|track|artist|album|share|months|records|days)\b)/;
 const FILTERED = /^\/($|top\/|rhythm$)/;
 const FRESH_MS = 15000;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -108,7 +108,7 @@ function skeleton() {
 }
 
 function markTab(path) {
-  const now = path === "/" ? "/" : path.startsWith("/top/") ? "/top/tracks" : path;
+  const now = path === "/" ? "/" : path.startsWith("/top/") ? "/top/tracks" : /^\/(records|days)\b/.test(path) ? "/rhythm" : path;
   for (const tab of document.querySelectorAll(".tabs a")) {
     if (tab.pathname === now) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current");
   }

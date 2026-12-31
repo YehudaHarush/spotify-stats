@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ day | day_text }} · Tally{% endblock %}
+{% block main %}
+<div>
+  <a class="back" href="/records">‹ Records</a>
+  <h1 class="page">{{ day.day }} {{ day.strftime("%B %Y") }}</h1>
+</div>
+<section class="hero">
+  <p class="over">{{ day.strftime("%A") }}</p>
+  <h1><b>{{ found.totals.streams | number }}</b> {{ "stream" if found.totals.streams == 1 else "streams" }}</h1>
+  <p class="lede">{{ found.totals.minutes | number }} minutes. {{ plural(found.rows | length, "song") }} from {{ plural(found.artists, "artist") }}.</p>
+</section>
+<section>
+  <h2>What you played</h2>
+  {{ m.ledger(found.rows, "track", "streams") }}
+</section>
+{% endblock %}

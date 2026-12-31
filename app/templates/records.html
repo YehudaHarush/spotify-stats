@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Records · Tally{% endblock %}
+
+{% macro row(picture, what, title, note, value, unit, href) %}
+<li><a href="{{ href }}">{{ picture }}
+  <span class="who"><span class="what">{{ what }}</span>{{ m.name(title) }}<span class="sub">{{ note }}</span></span>
+  <span class="val"><b>{{ value | number }}</b><small>{{ unit }}{{ "" if value == 1 else "s" }}</small></span></a></li>
+{% endmacro %}
+
+{% block main %}
+<div>
+  <a class="back" href="/rhythm">‹ Rhythm</a>
+  <h1 class="page">Records</h1>
+  {% if daily %}<p class="note">Since {{ daily.since | day_text }}</p>{% endif %}
+</div>
+{% if not daily %}<p class="note">Nothing counted yet. Records appear after your first streams.</p>{% else %}
+<section>
+  <h2>Streaks</h2>
+  <div class="streak">
+    {% set days = daily.current.days if daily.current else 0 %}
+    <p class="now"><b>{{ days | number }}</b> {{ "day" if days == 1 else "days" }} in a row</p>
+    <div class="weeks" role="img" aria-label="Music on {{ daily.strip | selectattr('streams') | list | length }} of the last 28 days">
+      {% for d in daily.strip %}<i class="{{ d.state }}" data-tip="{{ d.day | day_text }}|{{ plural(d.streams, 'stream') }}"></i>{% endfor %}
+    </div>
+    <p class="note">Last 28 days.{% if daily.strip | selectattr("state", "equalto", "miss") | list %} An empty square is a day without music.{% endif %}</p>
+    <div class="best"><span>Longest streak<small>{{ day_range(daily.longest.from, daily.longest.to) }}</small></span><b>{{ plural(daily.longest.days, "day") }}</b></div>
+  </div>
+  {% if bests.artist_streak or bests.track_streak %}
+  <ul class="records">
+    {% for kind, r in (("artist", bests.artist_streak), ("track", bests.track_streak)) if r %}
+    {{ row(m.art(r, kind), "Longest " ~ kind ~ " streak", r.name, day_range(r.from, r.to), r.days, "day", "/" ~ kind ~ "/" ~ r.id) }}
+    {% endfor %}
+  </ul>{% endif %}
+</section>
+<section>
+  <h2>Personal bests</h2>
+  <ul class="records">
+    {% set icon %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 11h16M8 3v5M16 3v5"/></svg>{% endset %}
+    {{ row(icon, "Busiest day", daily.busiest.day | day_text, daily.busiest.minutes | number ~ " min", daily.busiest.streams, "stream", "/days/" ~ daily.busiest.day) }}
+    {% with r = bests.repeat %}{% if r %}{{ row(m.art(r, "track"), "Most played track in a day", r.name, r.day | day_text, r.streams, "stream", "/days/" ~ r.day) }}{% endif %}{% endwith %}
+    {% with r = bests.fastest %}{% if r %}{{ row(m.art(r, "track"), "Fastest to 10 streams", r.name, day_range(r.from, r.to), r.days, "day", "/days/" ~ r.to) }}{% endif %}{% endwith %}
+  </ul>
+</section>
+<section id="milestones" data-module="{{ asset('records.js') }}" {% if new %}data-new="{{ new }}"{% endif %}>
+  <div class="head"><h2>Milestones</h2>
+    <nav class="seg" aria-label="Milestones for">
+      {% for key, label in (("track", "Tracks"), ("artist", "Artists")) %}<a href="/records?kind={{ key }}" {% if kind == key %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+  </div>
+  {% if milestones.near %}
+  <h3>Coming up</h3>
+  <ul class="records">
+    {% for r in milestones.near %}
+    <li><a href="/{{ kind }}/{{ r.id }}">{{ m.art(r, kind) }}
+      <span class="who">{{ m.name(r.name) }}<span class="sub">{{ plural(r.left, "stream") }} to {{ r.level | number }}</span>
+        <span class="progress"><i style="width:{{ r.share | round(1) }}%"></i></span></span>
+      <span class="val"><b>{{ r.streams | number }}</b><small>streams</small></span></a></li>
+    {% endfor %}
+  </ul>{% endif %}
+  <h3>Reached</h3>
+  {% for l in milestones.levels %}
+  {% if not l.reached %}<div class="level none"><b class="n">{{ l.level | number }}</b><span class="c">None yet</span></div>
+  {% else %}
+  {% set fresh = new and l.reached | selectattr("play_id", "equalto", new) | list %}
+  <details class="level" {% if fresh %}open{% endif %}>
+    <summary><b class="n">{{ l.level | number }}</b><span class="c">{{ plural(l.reached[0].total, kind) }}</span>{% if fresh %}<em>New</em>{% endif %}<span class="chev" aria-hidden="true">›</span></summary>
+    <ul class="records">
+      {% for r in l.reached %}
+      <li><a href="/days/{{ r.day }}">{{ m.art(r, kind) }}
+        <span class="who">{{ m.name(r.name) }}{% if r.artist %}{{ m.name(r.artist, "sub") }}{% endif %}</span>
+        <span class="when">{% if r.play_id == new %}<em>New</em><br>{% endif %}{{ r.day | day_text }}</span></a></li>
+      {% endfor %}
+    </ul>
+    {% if l.reached[0].total > l.reached | length %}<p class="note">The latest {{ l.reached | length }} are listed.</p>{% endif %}
+  </details>{% endif %}
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}

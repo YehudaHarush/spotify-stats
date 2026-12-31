@@ -112,11 +112,14 @@ def _minutes(row: dict) -> dict:
     return row
 
 
+def details(conn: psycopg.Connection, kind: str, ids) -> list[dict]:
+    """Names and pictures, in no particular order."""
+    return conn.execute(_DETAILS[kind], {"ids": list(ids)}).fetchall() if ids else []
+
+
 def _with_details(conn, kind: str, rows: list[dict]) -> list[dict]:
-    if not rows:
-        return []
-    details = {r["id"]: r for r in conn.execute(_DETAILS[kind], {"ids": [r["id"] for r in rows]})}
-    return [{**r, **details[r["id"]]} for r in rows]
+    known = {r["id"]: r for r in details(conn, kind, [r["id"] for r in rows])}
+    return [{**r, **known[r["id"]]} for r in rows]
 
 
 def totals(conn: psycopg.Connection, period: Period = ALL_TIME,

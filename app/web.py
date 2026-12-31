@@ -1,6 +1,6 @@
 """Rendering helpers: templates, number and date formats, chart data."""
 import hashlib
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import Request
@@ -51,13 +51,22 @@ def local_datetime(moment: datetime | None) -> str:
     return "–" if moment is None else f"{local_date(moment)}, {moment.astimezone(LOCAL_TZ):%H:%M}"
 
 
+def day_text(day: date) -> str:
+    return f"{day.day} {day:%b %Y}"
+
+
+def day_range(first: date, last: date) -> str:
+    start = f"{first.day} {first:%b}" if first.year == last.year else day_text(first)
+    return f"{start} – {day_text(last)}"
+
+
 def plural(count: int, word: str) -> str:
     return f"{number(count)} {word}{'' if count == 1 else 's'}"
 
 
 templates.env.filters |= {"number": number, "short_days": short_days, "local_date": local_date,
-                          "local_datetime": local_datetime}
-templates.env.globals |= {"plural": plural, "asset": asset, "version": VERSION}
+                          "local_datetime": local_datetime, "day_text": day_text}
+templates.env.globals |= {"plural": plural, "day_range": day_range, "asset": asset, "version": VERSION}
 
 
 def nice_max(value: float) -> float:

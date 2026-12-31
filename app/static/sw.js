@@ -3,7 +3,7 @@
 const VERSION = "__VERSION__";
 const FILES = `files-${VERSION}`;
 const PAGES = `pages-${VERSION}`;
-const START = ["app.css", "recap.css", "app.js"].map((name) => `/static/${name}?v=${VERSION}`);
+const START = ["app.css", "recap.css", "records.css", "app.js"].map((name) => `/static/${name}?v=${VERSION}`);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(FILES).then((cache) => cache.addAll(START)).then(() => self.skipWaiting()));

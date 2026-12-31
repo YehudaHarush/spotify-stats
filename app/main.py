@@ -3,7 +3,7 @@ import hmac
 import logging
 import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Callable
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import account, backup, db, recap, stats
+from . import account, backup, db, recap, records, stats
 from .cache import ResultCache
 from .config import Settings, load_settings
 from .importer import BadImport, run_import
@@ -225,7 +225,11 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
 
         def read(conn):
             seen = stats.overview(conn, f["metric"], f["period"])
-            return {"totals": seen["totals"], "recaps": recap_months(conn),
+            recaps = recap_months(conn)
+            return {"totals": seen["totals"], "recaps": recaps,
+                    # One card at a time, and a new monthly recap goes first.
+                    "milestone": None if recaps["is_new"] else cache.get(
+                        ("news",), lambda: records.news(conn, clock())),
                     "tops": {plural_name: seen["tops"][kind] for plural_name, kind in KIND_OF.items()},
                     "has_data": bool(seen["totals"]["plays"]) or conn.execute(
                         "SELECT EXISTS (SELECT 1 FROM plays) AS x").fetchone()["x"]}
@@ -246,12 +250,48 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
         return render(request, "top.html", nav="top", f=f, kind=kind, plural_name=plural_name,
                       page_number=page_number, **cached(("top", kind, page_number, *f["key"]), read))
 
+    def daily(conn) -> dict | None:
+        now = clock()  # the day is part of the key, because a streak can end at midnight
+        return cache.get(("daily", records.local_today(now)), lambda: records.by_day(conn, now))
+
     @app.get("/rhythm")
     def rhythm(request: Request):
         f = read_filters(request)
-        return render(request, "rhythm.html", nav="rhythm", f=f, **cached(("rhythm", *f["key"]), lambda conn: {
+        return render(request, "rhythm.html", nav="rhythm", f=f, **cached(("rhythm", records.local_today(clock()), *f["key"]), lambda conn: {
+            "daily": daily(conn),
             "hours": hour_chart(stats.by_hour(conn, f["period"]), f["metric"]),
             "months": month_chart(stats.by_month(conn, f["period"]), f["metric"])}))
+
+    @app.get("/records")
+    def records_page(request: Request, kind: str = "track", new: int | None = None):
+        if kind not in records.LEVELS:
+            raise HTTPException(404)
+        now = clock()
+        return render(request, "records.html", nav="rhythm", kind=kind, new=new, **cached(
+            ("records", records.local_today(now), kind), lambda conn: {
+                "daily": daily(conn), "bests": cache.get(("bests",), lambda: records.bests(conn)),
+                "milestones": records.milestones(conn, kind, now)}))
+
+    @app.post("/records/opened/{play_id:int}")
+    def milestone_opened(play_id: int):
+        if play_id >= 2**63:
+            raise HTTPException(404)
+        with database() as conn:
+            records.mark_opened(conn, play_id)
+        return Response(status_code=204)
+
+    @app.get("/days/{text}")
+    def day(request: Request, text: str):
+        try:
+            when = date.fromisoformat(text)
+        except ValueError:
+            raise HTTPException(404) from None
+        if not 2000 < when.year < 2200:  # the time zone shift fails at the ends of the calendar
+            raise HTTPException(404)
+        found = cached(("day", when), lambda conn: {"found": records.day_page(conn, when)})
+        if not found["found"]:
+            raise HTTPException(404)
+        return render(request, "day.html", nav="rhythm", day=when, **found)
 
     @app.get("/months")
     def months(request: Request, year: int | None = None):
