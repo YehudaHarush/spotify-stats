@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 import psycopg
 
-from . import reconcile
+from . import reconcile, records
 from .catalog import TrackMeta, name_key, upsert_tracks
 
 MAX_JSON_BYTES = 200 * 1024 * 1024
@@ -170,6 +170,7 @@ def run_import(conn: psycopg.Connection, files: list[tuple[str, bytes]]) -> Impo
         conn.execute(
             "UPDATE imports SET rows_inserted = %s, rows_duplicate = %s, api_rows_replaced = %s "
             "WHERE import_id = %s", (inserted, duplicate, replaced, import_id))
+        records.settle(conn)
     conn.execute("ANALYZE plays, track_uris, tracks")
     return ImportResult(import_id, parsed.rows_read, inserted, duplicate,
                         dict(parsed.skipped), replaced, covered)

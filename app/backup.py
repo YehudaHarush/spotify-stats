@@ -17,14 +17,14 @@ import httpx
 import psycopg
 from psycopg import sql
 
-from . import alerts
+from . import alerts, records
 from .config import Settings
 
 log = logging.getLogger(__name__)
 
 # Parents before children, so that a restore meets the foreign keys.
 TABLES = ("artists", "albums", "tracks", "track_uris", "imports", "import_ranges", "sync_runs", "plays")
-NOT_SAVED = ("spotify_auth", "backup_runs", "recap_views", "schema_migrations")
+NOT_SAVED = ("spotify_auth", "backup_runs", "recap_views", "milestone_views", "schema_migrations")
 FORMAT = 1
 OVERDUE = timedelta(days=8)
 UPLOAD_URL = "https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o"
@@ -118,6 +118,7 @@ def restore(conn: psycopg.Connection, source: BinaryIO) -> dict:
                     name=identity["table_name"], column_name=identity["column_name"],
                     column=sql.Identifier(identity["column_name"]),
                     table=sql.Identifier(identity["table_name"])))
+        records.settle(conn)
     return manifest["rows"]
 
 

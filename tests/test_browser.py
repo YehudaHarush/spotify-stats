@@ -230,3 +230,28 @@ def test_month_story_opens_once_as_new_and_makes_a_card(page, conn):
     page.go_back()
     page.wait_for_selector(".three ~ .recap-row:not(.new)")
     assert page.problems == []
+
+
+def test_milestone_card_leads_to_the_milestone_and_then_goes(page, conn):
+    today = datetime.now(LOCAL_TZ).date()
+    run_import(conn, [as_file([play(f"{today - timedelta(days=1 + i // 3)}T1{i % 3}:00:00Z", title=f"שיר {i % 2}",
+                                    artist="להקה") for i in range(60)])])
+    conn.execute("DELETE FROM milestone_views")  # as if the plays came from syncs
+    last_month = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+    conn.execute("INSERT INTO recap_views (month) VALUES (%s)", (last_month,))
+    page.app.state.cache.clear()
+    page.goto("/?range=all")
+    page.click(".recap-row.new")
+    page.wait_for_selector("details[open] .when em")
+    page.wait_for_function("() => document.querySelector('#milestones').getBoundingClientRect().top < 200")
+    assert page.locator(".tabs [aria-current]").inner_text() == "Rhythm"
+    page.click("#milestones .seg a >> text=Artists")
+    page.wait_for_selector("#milestones .c >> text=1 artist")
+    page.click(".tabs a >> text=Home")
+    page.wait_for_selector(".hero b")
+    page.wait_for_selector(".recap-row.new", state="detached")
+    page.click(".tabs a >> text=Rhythm")
+    page.click(".stat:has-text('Busiest day')")
+    page.wait_for_selector("text=What you played")
+    assert page.evaluate("document.documentElement.scrollWidth") == 390
+    assert page.problems == []

@@ -6,6 +6,7 @@ A private web app that counts what you play on Spotify. You import your full lis
 - Top lists by streams or minutes, for 4 weeks, 6 months, a year, all time or any dates
 - Listening by hour of day and by month
 - A recap of every finished month: a grid of months, a full-screen story and a share card
+- Listening streaks, personal records and milestones, with the day behind each one
 - Share cards as PNG
 - A weekly backup outside the database
 - A status page and e-mail alerts when the sync fails or plays may be missing
@@ -161,6 +162,8 @@ Google lists outbound data to the Middle East at 0.15 USD per GB, and its pages 
 - **One song on several releases is one track**, matched by title and artist. A remaster or live version has a different title, so it stays separate.
 - **Artists are album artists**, because that is all the export contains. Guest artists are not counted, and compilations usually belong to "Various Artists".
 - Podcasts and audiobooks are skipped.
+- A **streak** is a run of days with at least one stream. One missed day ends it. Today counts as missed only once it is over.
+- **Milestones** are 10, 25, 50, 75 and 100 streams of a track, and 50, 100, 250, 500 and 1,000 of an artist (`LEVELS` in `app/records.py`). Home shows a card for the latest one, from 25 for a track and 100 for an artist, until you open it or two weeks pass. An import recalculates every record, but shows no cards for the past.
 - Times are stored in UTC and shown in Israel time. Hours and months follow the timestamp Spotify gives, which in the export is the end of the play.
 
 ### Two sources, no duplicates

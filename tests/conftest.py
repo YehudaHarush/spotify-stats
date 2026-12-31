@@ -43,5 +43,5 @@ def _schema():
 def conn(_schema):
     with db.connect(TEST_URL) as c:
         c.execute("TRUNCATE artists, albums, tracks, track_uris, imports, import_ranges, "
-                  "sync_runs, plays, spotify_auth, backup_runs, recap_views RESTART IDENTITY CASCADE")
+                  "sync_runs, plays, spotify_auth, backup_runs, recap_views, milestone_views RESTART IDENTITY CASCADE")
         yield c
