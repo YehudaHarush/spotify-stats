@@ -1,5 +1,6 @@
 // The grid of months and the full-screen story of one month.
 import { drawCard } from "./recap-card.js";
+import { offerImage } from "./save-image.js";
 
 const esc = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const num = (value) => Math.round(value).toLocaleString("en-US");
@@ -7,14 +8,15 @@ const name = (text, cls = "") => `<span class="nm ${cls}" dir="auto">${esc(text)
 const word = (count, one) => `${one}${count === 1 ? "" : "s"}`;
 const picture = (item, cls) => item.img ? `<img class="${cls}" src="${esc(cls === "cover" ? item.big : item.img)}" alt="">`
   : `<span class="${cls} tile" aria-hidden="true">${esc([...item.name][0].toUpperCase())}</span>`;
+const streams = (item) => `<span class="count">${num(item.streams)}<small>${word(item.streams, "stream")}</small></span>`;
 const hour = (h) => `${String(h % 24).padStart(2, "0")}:00`;
 
 function ranking(rows) {
   const [first, ...rest] = rows;
   return `<div class="first">${picture(first, "cover")}
-      <div class="line"><div>${name(first.name)}${first.artist ? name(first.artist, "quiet") : ""}</div><span class="count">${num(first.streams)}</span></div></div>
+      <div class="line"><div>${name(first.name)}${first.artist ? name(first.artist, "quiet") : ""}</div>${streams(first)}</div></div>
     <ol class="rest" start="2">${rest.map((r, i) => `<li><span class="n">${i + 2}</span>${picture(r, "art")}
-      <div>${name(r.name)}${r.artist ? name(r.artist, "sub") : ""}</div><span class="count">${num(r.streams)}</span></li>`).join("")}</ol>`;
+      <div>${name(r.name)}${r.artist ? name(r.artist, "sub") : ""}</div>${streams(r)}</li>`).join("")}</ol>`;
 }
 
 function calendar(m) {
@@ -39,7 +41,7 @@ function screens(m) {
   const list = [];
   const add = (html, tone = "") => list.push({ html, tone });
   if (m.sparse) { // too few plays for a story: everything on one screen
-    add(slide(`${m.name} ${m.year}`, `${numbers}<ol class="rest">${m.tracks.slice(0, 3).map((r, i) => `<li><span class="n">${i + 1}</span>${picture(r, "art")}<div>${name(r.name)}${name(r.artist, "sub")}</div><span class="count">${num(r.streams)}</span></li>`).join("")}</ol>`));
+    add(slide(`${m.name} ${m.year}`, `${numbers}<ol class="rest">${m.tracks.slice(0, 3).map((r, i) => `<li><span class="n">${i + 1}</span>${picture(r, "art")}<div>${name(r.name)}${name(r.artist, "sub")}</div>${streams(r)}</li>`).join("")}</ol>`));
     return list;
   }
   const peakDay = Math.max(...m.days), day = m.days.indexOf(peakDay);
@@ -54,31 +56,19 @@ function screens(m) {
   add(slide("Peak hour", `<div><p class="large">${hour(at)}–${hour(at + 1)}</p><p class="mid quiet">${num(peakHour)} ${word(peakHour, "stream")} this month</p></div>
     <div aria-hidden="true"><div class="hrs">${m.hours.map((n) => `<i class="${n === peakHour ? "best" : ""}" style="height:${100 * n / peakHour}%"></i>`).join("")}</div><div class="hrl"><span>00</span><span>06</span><span>12</span><span>18</span></div></div>`));
   if (m.fresh?.length) add(slide("New artists", `<p class="huge green">${num(m.freshCount)}<small class="quiet">played for the first time</small></p>
-    <ol class="rest">${m.fresh.slice(0, 4).map((r, i) => `<li><span class="n">${i + 1}</span>${picture(r, "art")}${name(r.name)}<span class="count">${num(r.streams)}</span></li>`).join("")}</ol>`));
+    <ol class="rest">${m.fresh.slice(0, 4).map((r, i) => `<li><span class="n">${i + 1}</span>${picture(r, "art")}${name(r.name)}${streams(r)}</li>`).join("")}</ol>`));
   if (m.prev?.streams) add(slide(`Compared with ${m.prev.name}`, `<div class="versus">${versus("Streams", m.streams, m.prev.streams, m)}${versus("Minutes", m.minutes, m.prev.minutes, m)}${versus("Artists", m.artistCount, m.prev.artistCount, m)}</div>`));
   add(`<section class="slide final"><div class="hold"><canvas width="1080" height="1920" role="img" aria-label="Share card for ${m.name} ${m.year}"></canvas></div>
     <div><p class="actions"><button class="btn" data-share hidden>Share</button><button class="btn quiet" data-save disabled>Download</button></p><p class="note" role="status"></p></div></section>`);
   return list;
 }
 
-// The PNG is made before the first tap: phones allow sharing only right after one.
 async function prepareCard(root, month) {
-  const canvas = root.querySelector("canvas"), note = root.querySelector(".note");
+  const canvas = root.querySelector("canvas");
   await drawCard(canvas, month);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-  const file = new File([blob], `Tally ${month.name} ${month.year}.png`, { type: "image/png" });
-  const save = root.querySelector("[data-save]"), share = root.querySelector("[data-share]");
-  save.disabled = false;
-  save.addEventListener("click", () => {
-    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: file.name });
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-  });
-  if (!navigator.canShare?.({ files: [file] })) return;
-  share.hidden = false;
-  share.addEventListener("click", () => navigator.share({ files: [file] }).catch((error) => {
-    if (error.name !== "AbortError") note.textContent = "Sharing did not work. Download the image instead.";
-  }));
+  offerImage(blob, `Tally ${month.name} ${month.year}.png`, {
+    save: root.querySelector("[data-save]"), share: root.querySelector("[data-share]"), note: root.querySelector(".note") });
 }
 
 function openStory(month) {
