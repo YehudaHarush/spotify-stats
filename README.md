@@ -161,6 +161,7 @@ Google lists outbound data to the Middle East at 0.15 USD per GB, and its pages 
 - A **stream** is a play of at least 30 seconds. **Minutes** add up every play, including short ones. First and last play also include short ones.
 - **One song on several releases is one track**, matched by title and artist. A remaster or live version has a different title, so it stays separate.
 - **Artists are album artists**, because that is all the export contains. Guest artists are not counted, and compilations usually belong to "Various Artists".
+- **An artist whose name Spotify changed**, for example from Hebrew to English, stays one artist. Two names are merged only if Spotify links them (the same track or the same artist ID) and they sound alike (`app/aliases.py`). The name with more streams is shown, and search finds both. Importing an export again also merges artists that were split before.
 - Podcasts and audiobooks are skipped.
 - A **streak** is a run of days with at least one stream. One missed day ends it. Today counts as missed only once it is over.
 - **Milestones** are 10, 25, 50, 75 and 100 streams of a track, and 50, 100, 250, 500 and 1,000 of an artist (`LEVELS` in `app/records.py`). Home shows a card for the latest one, from 25 for a track and 100 for an artist, until you open it or two weeks pass. An import recalculates every record, but shows no cards for the past.
@@ -178,7 +179,7 @@ When an imported file covers a period, its rows replace the synced rows of that 
 - Songs you skip early are counted at full length if Spotify lists them, until an import corrects them.
 - Spotify does not document whether its API timestamp is the start or the end of a play. The app handles both. If one song plays on repeat exactly at the edge of an import, one play there may be miscounted.
 - Upload every audio file of an export together. A period without its file is treated as not covered.
-- Covers load gradually, about 100 albums per sync.
+- Covers load gradually, up to 500 albums per sync, most played first.
 
 ## Security
 

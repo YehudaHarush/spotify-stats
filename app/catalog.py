@@ -34,6 +34,9 @@ def upsert_tracks(conn: psycopg.Connection, metas: list[TrackMeta]) -> None:
         for m in unique.values():
             copy.write_row((m.uri, m.title, name_key(m.title), m.artist, name_key(m.artist),
                             m.album, name_key(m.album), m.duration_ms))
+    # A name that is known as another spelling counts as the artist it belongs to.
+    conn.execute("UPDATE stage_tracks s SET artist_key = a.name_key FROM artist_aliases l "
+                 "JOIN artists a USING (artist_id) WHERE l.name_key = s.artist_key")
     conn.execute(
         """
         INSERT INTO artists (name, name_key)
