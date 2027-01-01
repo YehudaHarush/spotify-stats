@@ -269,10 +269,13 @@ def search(conn: psycopg.Connection, query: str, limit: int = 20) -> dict[str, l
         return {kind: [] for kind in KINDS}
     escaped = [w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for w in words]
     params = {"patterns": [f"%{w}%" for w in escaped], "limit": limit}
+    # An artist is also found by its other spellings.
+    artist = ("(SELECT artist_id, concat_ws(' ', name_key, (SELECT string_agg(l.name_key, ' ') "
+              "FROM artist_aliases l WHERE l.artist_id = n.artist_id)) AS names FROM artists n)")
     sources = {
-        "track": ("tracks e JOIN artists a USING (artist_id)", "e.title_key || ' ' || a.name_key"),
-        "artist": ("artists e", "e.name_key"),
-        "album": ("albums e JOIN artists a USING (artist_id)", "e.name_key || ' ' || a.name_key"),
+        "track": (f"tracks e JOIN {artist} a USING (artist_id)", "e.title_key || ' ' || a.names"),
+        "artist": (f"{artist} e", "e.names"),
+        "album": (f"albums e JOIN {artist} a USING (artist_id)", "e.name_key || ' ' || a.names"),
     }
     found = {}
     for kind, (source, text) in sources.items():

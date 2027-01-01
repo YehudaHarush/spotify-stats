@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 import psycopg
 
-from . import reconcile, records
+from . import aliases, reconcile, records
 from .catalog import TrackMeta, name_key, upsert_tracks
 
 MAX_JSON_BYTES = 200 * 1024 * 1024
@@ -27,6 +27,7 @@ class BadImport(ValueError):
 class Parsed:
     plays: list[tuple[datetime, str, int]] = field(default_factory=list)
     metas: dict[str, TrackMeta] = field(default_factory=dict)
+    artist_names: set[tuple[str, str]] = field(default_factory=set)  # (track URI, name), every spelling
     ranges: list[reconcile.Range] = field(default_factory=list)
     skipped: Counter = field(default_factory=Counter)
     file_names: list[str] = field(default_factory=list)
@@ -43,6 +44,7 @@ class ImportResult:
     rows_skipped: dict[str, int]
     api_rows_replaced: int
     covered: list[reconcile.Range]
+    artists_merged: int
 
 
 def _parse_ts(value: object) -> datetime | None:
@@ -97,6 +99,7 @@ def _parse_rows(name: str, rows: object, out: Parsed) -> bool:
         album = _text(row, "master_metadata_album_album_name") or "Unknown album"
         music_rows += 1
         out.plays.append((ts, uri, ms))
+        out.artist_names.add((uri, artist))
         if uri not in out.metas:
             out.metas[uri] = TrackMeta(uri, title, artist, album)
 
@@ -170,7 +173,8 @@ def run_import(conn: psycopg.Connection, files: list[tuple[str, bytes]]) -> Impo
         conn.execute(
             "UPDATE imports SET rows_inserted = %s, rows_duplicate = %s, api_rows_replaced = %s "
             "WHERE import_id = %s", (inserted, duplicate, replaced, import_id))
+        merged = aliases.merge_renamed(conn, parsed.artist_names)
         records.settle(conn)
     conn.execute("ANALYZE plays, track_uris, tracks")
     return ImportResult(import_id, parsed.rows_read, inserted, duplicate,
-                        dict(parsed.skipped), replaced, covered)
+                        dict(parsed.skipped), replaced, covered, merged)

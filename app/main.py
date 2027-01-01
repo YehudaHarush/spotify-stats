@@ -402,6 +402,8 @@ def create_app(settings: Settings | None = None, client: SpotifyClient | None = 
                 message += f" {plural(result.rows_duplicate, 'play')} already known."
             if result.api_rows_replaced:
                 message += f" Replaced {plural(result.api_rows_replaced, 'estimated play')}."
+            if result.artists_merged:
+                message += f" Merged {plural(result.artists_merged, 'artist')} listed under two spellings."
             flash(request, message)
         return RedirectResponse("/status", 303)
 

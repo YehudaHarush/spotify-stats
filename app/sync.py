@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import psycopg
 
-from . import account, alerts, backup, reconcile
+from . import account, alerts, aliases, backup, reconcile
 from .catalog import TrackMeta, name_key, upsert_tracks
 from .config import Settings
 from .spotify import SpotifyClient, SpotifyError
@@ -84,6 +84,7 @@ def store_plays(conn: psycopg.Connection, items: list[dict], sync_run_id: int | 
                 ON CONFLICT DO NOTHING
                 """, {"at": at, "uri": meta.uri, "ms": meta.duration_ms, "run": sync_run_id,
                       "track": track_ids[meta.uri], "tol": tolerance}).rowcount
+        aliases.merge_renamed(conn, {(meta.uri, meta.artist) for _, meta in plays})
     # A full page of nothing but new plays means that older ones may have scrolled away.
     # With no earlier data at all there is nothing to have a gap with.
     gap = (previous, oldest) if len(items) >= PAGE and new == len(plays) and previous else None
@@ -125,9 +126,9 @@ def store_track_details(conn: psycopg.Connection, tracks: list[dict]) -> None:
 
 
 def fetch_artwork(conn: psycopg.Connection, client: SpotifyClient, access_token: str,
-                  batches: int = 2) -> None:
-    """Fill in missing covers, most played first. Spread over many syncs to stay far below
-    Spotify's (unpublished) limits."""
+                  batches: int = 10) -> None:
+    """Fill in missing pictures, most played first, 50 per request. Spread over many syncs to stay
+    below Spotify's (unpublished) limits."""
     for _ in range(batches):
         uris = [r["track_uri"] for r in conn.execute(
             """
@@ -146,14 +147,16 @@ def fetch_artwork(conn: psycopg.Connection, client: SpotifyClient, access_token:
         store_track_details(conn, client.tracks(access_token, [u.rsplit(":", 1)[1] for u in uris]))
         conn.execute("UPDATE track_uris SET enriched_at = now() WHERE track_uri = ANY(%s)", (uris,))
 
-    artists = conn.execute(
-        """
-        SELECT a.artist_id, a.spotify_id FROM artists a
-        WHERE a.spotify_id IS NOT NULL AND a.image_url IS NULL
-          AND (a.enriched_at IS NULL OR a.enriched_at < now() - interval '30 days')
-        ORDER BY (SELECT count(*) FROM v_plays v WHERE v.artist_id = a.artist_id) DESC LIMIT 50
-        """).fetchall()
-    if artists:
+    for _ in range(batches):
+        artists = conn.execute(
+            """
+            SELECT a.artist_id, a.spotify_id FROM artists a
+            WHERE a.spotify_id IS NOT NULL AND a.image_url IS NULL
+              AND (a.enriched_at IS NULL OR a.enriched_at < now() - interval '30 days')
+            ORDER BY (SELECT count(*) FROM v_plays v WHERE v.artist_id = a.artist_id) DESC LIMIT 50
+            """).fetchall()
+        if not artists:
+            break
         for artist in client.artists(access_token, [a["spotify_id"] for a in artists]):
             conn.execute("UPDATE artists SET image_url = %s, image_large_url = %s "
                          "WHERE spotify_id = %s", (*_pick_images(artist.get("images")), artist["id"]))
@@ -205,7 +208,12 @@ def run_sync(conn: psycopg.Connection, settings: Settings, client: SpotifyClient
     if result.ok:
         try:
             store_track_details(conn, [i["track"] for i in items if i.get("track")])
-            fetch_artwork(conn, client, access_token)
+            try:
+                fetch_artwork(conn, client, access_token)
+            finally:  # the IDs that arrived with the artwork can show that two artists are one
+                with conn.transaction():
+                    reconcile.lock(conn)
+                    aliases.merge_same_id(conn)
         except Exception as error:  # covers are decoration: never fail a sync over them
             log.warning("Artwork update stopped: %s", error if isinstance(error, SpotifyError)
                         else type(error).__name__)

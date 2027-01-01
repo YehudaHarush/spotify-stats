@@ -23,8 +23,9 @@ from .config import Settings
 log = logging.getLogger(__name__)
 
 # Parents before children, so that a restore meets the foreign keys.
-TABLES = ("artists", "albums", "tracks", "track_uris", "imports", "import_ranges", "sync_runs", "plays")
+TABLES = ("artists", "artist_aliases", "albums", "tracks", "track_uris", "imports", "import_ranges", "sync_runs", "plays")
 NOT_SAVED = ("spotify_auth", "backup_runs", "recap_views", "milestone_views", "schema_migrations")
+ADDED_LATER = {"artist_aliases"}  # older backups do not have these
 FORMAT = 1
 OVERDUE = timedelta(days=8)
 UPLOAD_URL = "https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o"
@@ -83,7 +84,7 @@ def restore(conn: psycopg.Connection, source: BinaryIO) -> dict:
     try:
         archive = zipfile.ZipFile(source)
         manifest = json.loads(archive.read("manifest.json"))
-        if manifest["format"] != FORMAT or set(manifest["rows"]) != set(TABLES):
+        if manifest["format"] != FORMAT or not set(TABLES) - ADDED_LATER <= set(manifest["rows"]) <= set(TABLES):
             raise KeyError
     except (zipfile.BadZipFile, KeyError, TypeError, ValueError):
         raise BackupError("This file is not a Tally backup.") from None
@@ -97,7 +98,7 @@ def restore(conn: psycopg.Connection, source: BinaryIO) -> dict:
             raise BackupError("This database already has listening data. Restore into a new, empty one.")
         # An app that is already running on the new database may have recorded failed syncs.
         cursor.execute("DELETE FROM sync_runs")
-        for table in TABLES:
+        for table in (t for t in TABLES if t in manifest["rows"]):
             with archive.open(f"{table}.csv") as file:
                 header = file.readline()
                 columns = header.decode().strip().split(",")  # our own column names need no quoting
