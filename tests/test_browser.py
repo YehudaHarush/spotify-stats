@@ -302,3 +302,36 @@ def test_a_slow_filter_keeps_the_page_and_the_place(page, conn):
     assert place > 200
     assert page.evaluate("seen.every(([y, blank]) => y === seen[0][0] && !blank)")
     assert page.problems == []
+
+
+def test_month_tiles_with_covers_are_square_and_iphone_saves_through_the_share_sheet(page, conn):
+    last = (datetime.now(LOCAL_TZ).date().replace(day=1) - timedelta(days=1)).replace(day=1)
+    run_import(conn, [as_file([play(f"{last:%Y-%m}-{1 + i % 25:02d}T10:{i:02d}:00Z") for i in range(31)])])
+    conn.execute("UPDATE albums SET cover_url = %(u)s, cover_large_url = %(u)s", {"u": "https://i.scdn.co/image/a"})
+    page.app.state.cache.clear()
+    cover = io.BytesIO()
+    Image.new("RGB", (640, 640), "purple").save(cover, "PNG")
+    for address in ("https://i.scdn.co/**", "**/art/**"):
+        page.route(address, lambda route: route.fulfill(body=cover.getvalue(), content_type="image/png"))
+    page.add_init_script("""Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+        navigator.canShare = () => true;
+        navigator.share = async ({ files }) => { window.shared = files[0].name; };""")
+    page.goto("/months")
+    page.wait_for_function("() => document.querySelector('img.pic')?.naturalWidth === 640")
+    width, height = page.evaluate("(({ width, height }) => [width, height])(document.querySelector('img.pic').getBoundingClientRect())")
+    assert abs(width - height) < 1
+    page.click(".month:has(em)")
+    page.wait_for_selector(".slide")
+    for _ in range(2):
+        page.mouse.click(300, 400)
+    assert page.inner_text(".first .count").split() == ["31", "streams"]
+    while not page.locator("canvas").count():
+        page.mouse.click(300, 400)
+    page.click("text=Save or share")
+    assert page.evaluate("window.shared") == f"Tally {last:%B %Y}.png"
+    assert not page.locator("[data-save]").is_visible()
+
+    page.goto("/share/track/1")
+    page.click("text=Save or share")
+    page.wait_for_function("() => window.shared === 'Song A.png'")
+    assert page.problems == []

@@ -1,5 +1,7 @@
 // Draws the share card on a canvas and exports it as a PNG.
 // Loaded by app.js when a page has data-module; `start` receives that element.
+import { offerImage } from "./save-image.js";
+
 let data, canvas, ctx, note, color;
 const LEFT = 104, WIDTH = 872, ART = 640, TOP = 104;
 
@@ -125,21 +127,7 @@ async function draw() {
 
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
   const safe = data.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").trim() || data.kind;
-  const file = new File([blob], `${safe}.png`, { type: "image/png" });
-  const download = document.getElementById("download");
-  download.disabled = false;
-  download.addEventListener("click", () => {
-    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: file.name });
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-  });
-  const share = document.getElementById("share");
-  if (navigator.canShare?.({ files: [file] })) {
-    share.hidden = false;
-    share.addEventListener("click", () => navigator.share({ files: [file] }).catch((error) => {
-      if (error.name !== "AbortError") note.textContent = "Sharing did not work. Download the PNG instead.";
-    }));
-  }
+  offerImage(blob, `${safe}.png`, { save: document.getElementById("download"), share: document.getElementById("share"), note });
   if (data.art && !image) note.textContent = "The cover could not be loaded, so the card uses a letter instead.";
   canvas.dataset.ready = "true";
 }
